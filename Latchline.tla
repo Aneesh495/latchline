@@ -1,10 +1,10 @@
 ----------------------------- MODULE Latchline -----------------------------
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Workers, MaxAttempts, Fenced, CheckEpoch
-VARIABLES phase, epoch, owner, issued, published
+CONSTANTS Workers, MaxAttempts, Fenced, CheckEpoch, CheckReplay
+VARIABLES phase, epoch, owner, issued, published, replay
 
-vars == <<phase, epoch, owner, issued, published>>
+vars == <<phase, epoch, owner, issued, published, replay>>
 NoWorker == "no-worker"
 
 Init ==
@@ -13,6 +13,7 @@ Init ==
     /\ owner = NoWorker
     /\ issued = [w \in Workers |-> {}]
     /\ published = 0
+    /\ replay = <<NoWorker, 0>>
 
 Claim(w) ==
     /\ phase = "ready"
@@ -21,13 +22,13 @@ Claim(w) ==
     /\ epoch' = epoch + 1
     /\ owner' = w
     /\ issued' = [issued EXCEPT ![w] = @ \cup {epoch + 1}]
-    /\ UNCHANGED published
+    /\ UNCHANGED <<published, replay>>
 
 Expire ==
     /\ phase = "leased"
     /\ phase' = "ready"
     /\ owner' = NoWorker
-    /\ UNCHANGED <<epoch, issued, published>>
+    /\ UNCHANGED <<epoch, issued, published, replay>>
 
 \* The completion carries the token captured at claim time, not the
 \* worker's latest token. A worker can already own a newer attempt.
@@ -37,11 +38,22 @@ Commit(w, token) ==
     /\ (~Fenced \/ (w = owner /\ (~CheckEpoch \/ token = epoch)))
     /\ phase' = "published"
     /\ published' = token
-    /\ UNCHANGED <<epoch, owner, issued>>
+    /\ UNCHANGED <<epoch, owner, issued, replay>>
+
+\* Record an accepted retry without reopening publication. Rejected retries
+\* leave the model unchanged. One recorded pair per state is sufficient
+\* to check all choices of delivery, including repeated identical retries.
+AckRetry(w, token) ==
+    /\ phase = "published"
+    /\ token \in issued[w]
+    /\ (~CheckReplay \/ (w = owner /\ token = published))
+    /\ replay' = <<w, token>>
+    /\ UNCHANGED <<phase, epoch, owner, issued, published>>
 
 Next ==
     \/ \E w \in Workers : Claim(w)
     \/ \E w \in Workers, token \in 1..MaxAttempts : Commit(w, token)
+    \/ \E w \in Workers, token \in 1..MaxAttempts : AckRetry(w, token)
     \/ Expire
 
 Spec == Init /\ [][Next]_vars
@@ -52,8 +64,17 @@ TypeOkay ==
     /\ owner \in Workers \cup {NoWorker}
     /\ issued \in [Workers -> SUBSET (1..MaxAttempts)]
     /\ published \in 0..MaxAttempts
+    /\ replay \in (Workers \cup {NoWorker}) \X (0..MaxAttempts)
 
 PublicationIsCurrent ==
     IF phase = "published" THEN published = epoch ELSE published = 0
+
+AckMatchesPublication ==
+    replay = <<NoWorker, 0>> \/
+        (phase = "published" /\ replay = <<owner, published>>)
+
+\* Deliberately false in the reachability witness, so the positive
+\* safety check cannot pass by disabling all retry acknowledgements.
+NoRetryAcknowledged == replay = <<NoWorker, 0>>
 
 =============================================================================

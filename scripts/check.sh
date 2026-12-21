@@ -27,10 +27,14 @@ negative() {
         echo "$1 control unexpectedly passed" >&2
         exit 1
     fi
-    grep -F 'Invariant PublicationIsCurrent is violated' "$tmp/$1.log" || {
+    grep -F "Invariant $2 is violated" "$tmp/$1.log" || {
         cat "$tmp/$1.log" >&2
         exit 1
     }
 }
-negative Unfenced
-negative OwnerOnly
+negative Unfenced PublicationIsCurrent
+negative OwnerOnly PublicationIsCurrent
+negative LooseReplay AckMatchesPublication
+grep -F '<AckRetry' "$tmp/LooseReplay.log"
+negative ReplayWitness NoRetryAcknowledged
+grep -F '<AckRetry' "$tmp/ReplayWitness.log"

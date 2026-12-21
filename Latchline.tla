@@ -1,17 +1,17 @@
 ----------------------------- MODULE Latchline -----------------------------
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Workers, MaxAttempts, Fenced
-VARIABLES phase, epoch, owner, held, published
+CONSTANTS Workers, MaxAttempts, Fenced, CheckEpoch
+VARIABLES phase, epoch, owner, issued, published
 
-vars == <<phase, epoch, owner, held, published>>
+vars == <<phase, epoch, owner, issued, published>>
 NoWorker == "no-worker"
 
 Init ==
     /\ phase = "ready"
     /\ epoch = 0
     /\ owner = NoWorker
-    /\ held = [w \in Workers |-> 0]
+    /\ issued = [w \in Workers |-> {}]
     /\ published = 0
 
 Claim(w) ==
@@ -20,25 +20,28 @@ Claim(w) ==
     /\ phase' = "leased"
     /\ epoch' = epoch + 1
     /\ owner' = w
-    /\ held' = [held EXCEPT ![w] = epoch + 1]
+    /\ issued' = [issued EXCEPT ![w] = @ \cup {epoch + 1}]
     /\ UNCHANGED published
 
 Expire ==
     /\ phase = "leased"
     /\ phase' = "ready"
     /\ owner' = NoWorker
-    /\ UNCHANGED <<epoch, held, published>>
+    /\ UNCHANGED <<epoch, issued, published>>
 
-Commit(w) ==
+\* The completion carries the token captured at claim time, not the
+\* worker's latest token. A worker can already own a newer attempt.
+Commit(w, token) ==
     /\ phase = "leased"
-    /\ held[w] > 0
-    /\ (~Fenced \/ (w = owner /\ held[w] = epoch))
+    /\ token \in issued[w]
+    /\ (~Fenced \/ (w = owner /\ (~CheckEpoch \/ token = epoch)))
     /\ phase' = "published"
-    /\ published' = held[w]
-    /\ UNCHANGED <<epoch, owner, held>>
+    /\ published' = token
+    /\ UNCHANGED <<epoch, owner, issued>>
 
 Next ==
-    \/ \E w \in Workers : Claim(w) \/ Commit(w)
+    \/ \E w \in Workers : Claim(w)
+    \/ \E w \in Workers, token \in 1..MaxAttempts : Commit(w, token)
     \/ Expire
 
 Spec == Init /\ [][Next]_vars
@@ -47,7 +50,7 @@ TypeOkay ==
     /\ phase \in {"ready", "leased", "published"}
     /\ epoch \in 0..MaxAttempts
     /\ owner \in Workers \cup {NoWorker}
-    /\ held \in [Workers -> 0..MaxAttempts]
+    /\ issued \in [Workers -> SUBSET (1..MaxAttempts)]
     /\ published \in 0..MaxAttempts
 
 PublicationIsCurrent ==

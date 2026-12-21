@@ -22,11 +22,15 @@ tlc() {
 tlc Fenced >"$tmp/fenced.log" 2>&1 || { cat "$tmp/fenced.log" >&2; exit 1; }
 grep -F 'Model checking completed. No error has been found.' "$tmp/fenced.log"
 grep -F 'distinct states found' "$tmp/fenced.log"
-if tlc Unfenced >"$tmp/unfenced.log" 2>&1; then
-    echo "unfenced control unexpectedly passed" >&2
-    exit 1
-fi
-grep -F 'Invariant PublicationIsCurrent is violated' "$tmp/unfenced.log" || {
-    cat "$tmp/unfenced.log" >&2
-    exit 1
+negative() {
+    if tlc "$1" >"$tmp/$1.log" 2>&1; then
+        echo "$1 control unexpectedly passed" >&2
+        exit 1
+    fi
+    grep -F 'Invariant PublicationIsCurrent is violated' "$tmp/$1.log" || {
+        cat "$tmp/$1.log" >&2
+        exit 1
+    }
 }
+negative Unfenced
+negative OwnerOnly

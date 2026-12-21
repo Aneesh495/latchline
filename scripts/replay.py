@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Replay bounded Latchline counterexamples exported by TLC 1.8.0."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+MODES = {
+    "Unfenced": "PublicationIsCurrent",
+    "OwnerOnly": "PublicationIsCurrent",
+    "LooseReplay": "AckMatchesPublication",
+    "ReplayWitness": "NoRetryAcknowledged",
+}
+NO_WORKER = "no-worker"
+MAX_ATTEMPTS = 3
+
+
+def same(actual, expected):
+    # JSON distinguishes booleans from integers; Python's == does not.
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def step(state, action, mode):
+    name = action["name"]
+    args = action.get("context", {})
+    keys = {"Claim": {"w"}, "Expire": set(), "Commit": {"w", "token"},
+            "AckRetry": {"w", "token"}}
+    if name not in keys or not isinstance(args, dict) or set(args) != keys[name]:
+        raise ValueError("unsupported action or arguments")
+    worker = args.get("w")
+    token = args.get("token")
+    epoch = state["epoch"]
+    if "w" in args and worker not in state["issued"]:
+        raise ValueError("unknown worker")
+    if "token" in args and (type(token) is not int or token not in state["issued"][worker]):
+        raise ValueError("attempt token was not issued to this worker")
+    if name == "Claim" and state["phase"] == "ready" and epoch < MAX_ATTEMPTS:
+        issued = {**state["issued"], worker: [*state["issued"][worker], epoch + 1]}
+        return {**state, "phase": "leased", "epoch": epoch + 1, "owner": worker, "issued": issued}
+    if name == "Expire" and state["phase"] == "leased":
+        return {**state, "phase": "ready", "owner": NO_WORKER}
+    if name == "Commit" and state["phase"] == "leased" and (
+        mode == "Unfenced" or (worker == state["owner"] and (mode == "OwnerOnly" or token == epoch))
+    ):
+        return {**state, "phase": "published", "published": token}
+    if name == "AckRetry" and state["phase"] == "published" and (
+        mode == "LooseReplay" or (worker == state["owner"] and token == state["published"])
+    ):
+        return {**state, "replay": [worker, token]}
+    raise ValueError("action is not enabled by this model")
+
+
+def violated(state, mode):
+    bad = []
+    if state["published"] != (state["epoch"] if state["phase"] == "published" else 0):
+        bad.append("PublicationIsCurrent")
+    if state["replay"] != [NO_WORKER, 0] and (
+        state["phase"] != "published" or state["replay"] != [state["owner"], state["published"]]
+    ):
+        bad.append("AckMatchesPublication")
+    if mode == "ReplayWitness" and state["replay"] != [NO_WORKER, 0]:
+        bad.append("NoRetryAcknowledged")
+    return bad
+
+
+def replay(document, mode):
+    trace = document["counterexample"]
+    actions, states = trace["action"], trace["state"]
+    workers = ("worker-a",) if mode == "OwnerOnly" else ("worker-a", "worker-b")
+    current = {"phase": "ready", "epoch": 0, "owner": NO_WORKER, "published": 0,
+               "issued": {w: [] for w in workers}, "replay": [NO_WORKER, 0]}
+    if not same(document["vars"], ["phase", "epoch", "owner", "issued", "published", "replay"]):
+        raise ValueError("trace variables do not match Latchline")
+    if not isinstance(actions, list) or not actions or not isinstance(states, list):
+        raise ValueError("expected a nonempty finite action trace and its state list")
+    if len(states) != len(actions) + 1 or not same(states[0], [1, current]):
+        raise ValueError("trace length or initial state does not match")
+    lines = []
+    for number, (before, action, after) in enumerate(actions, 1):
+        if not same(before, [number, current]):
+            raise ValueError(f"step {number} does not start at the preceding state")
+        current = step(current, action, mode)
+        if not same(after, [number + 1, current]) or not same(after, states[number]):
+            raise ValueError(f"step {number} does not produce the recorded next state")
+        failures = violated(current, mode)
+        expected = [MODES[mode]] if number == len(actions) else []
+        if failures != expected:
+            raise ValueError(f"step {number} does not match the expected invariant outcome")
+        replay_worker, replay_token = current["replay"]
+        args = action.get("context", {})
+        context = ", ".join(str(args[key]) for key in ("w", "token") if key in args)
+        lines.append(
+            f"{number:>2} {action['name']}({context}): {current['phase']} "
+            f"epoch={current['epoch']} owner={current['owner']} "
+            f"published={current['published']} ack={replay_worker}:{replay_token}"
+        )
+    return lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=MODES)
+    parser.add_argument("trace", type=Path)
+    args = parser.parse_args()
+    try:
+        lines = replay(json.loads(args.trace.read_text(encoding="utf-8")), args.mode)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"Trace rejected: {error}", file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    print(f"Verified {len(lines)} transitions; final state violates {MODES[args.mode]}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

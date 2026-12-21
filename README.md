@@ -33,3 +33,23 @@ cannot be acknowledged as successful. The loose replay control allows them and
 must violate `AckMatchesPublication`; the separate reachability witness
 requires a real `AckRetry` step so the safety check cannot pass vacuously.
 Acknowledgement is modeled separately from external side effects.
+
+### Replay an exported trace
+
+The check script also uses Python 3 to replay TLC's JSON traces. To inspect
+the stale-acknowledgement example separately:
+
+```sh
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+  -metadir /tmp/latchline-states -dumpTrace json /tmp/latchline-replay.json \
+  -config LooseReplay.cfg Latchline.tla
+# TLC exits nonzero on the intentional invariant violation above.
+python3 scripts/replay.py LooseReplay /tmp/latchline-replay.json
+```
+
+The replay recomputes each transition and rejects missing, reordered, or
+inconsistent states. It returns 0 when the trace reaches exactly the
+chosen profile's expected outcome, not when the model itself is safe.
+Replay is scoped to these four bounded profiles and the pinned TLC export
+shape. It verifies the supplied execution, not coverage of all executions;
+the fenced model check is still required for that bounded coverage.

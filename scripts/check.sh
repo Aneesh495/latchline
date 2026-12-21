@@ -17,13 +17,15 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 tlc() {
-    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 -metadir "$tmp/$1" -config "$1.cfg" Latchline.tla
+    config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 -metadir "$tmp/$config" -config "$config.cfg" "$@" Latchline.tla
 }
 tlc Fenced >"$tmp/fenced.log" 2>&1 || { cat "$tmp/fenced.log" >&2; exit 1; }
 grep -F 'Model checking completed. No error has been found.' "$tmp/fenced.log"
 grep -F 'distinct states found' "$tmp/fenced.log"
 negative() {
-    if tlc "$1" >"$tmp/$1.log" 2>&1; then
+    if tlc "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1; then
         echo "$1 control unexpectedly passed" >&2
         exit 1
     fi
@@ -31,6 +33,7 @@ negative() {
         cat "$tmp/$1.log" >&2
         exit 1
     }
+    python3 scripts/replay.py "$1" "$tmp/$1.json"
 }
 negative Unfenced PublicationIsCurrent
 negative OwnerOnly PublicationIsCurrent
@@ -38,3 +41,4 @@ negative LooseReplay AckMatchesPublication
 grep -F '<AckRetry' "$tmp/LooseReplay.log"
 negative ReplayWitness NoRetryAcknowledged
 grep -F '<AckRetry' "$tmp/ReplayWitness.log"
+python3 scripts/test_replay.py "$tmp"

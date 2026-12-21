@@ -1,0 +1,4 @@
+.tooling/
+states/
+*.out
+*_TTrace_*

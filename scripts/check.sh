@@ -1,0 +1,32 @@
+#!/bin/sh
+# Fail on an unexpected model result, including a false-negative control.
+set -eu
+if [ "$#" -ne 1 ]; then
+    echo "usage: sh scripts/check.sh PATH_TO_TLA2TOOLS" >&2
+    exit 2
+fi
+case "$1" in
+    /*) jar=$1 ;;
+    *) jar=$PWD/$1 ;;
+esac
+if [ ! -f "$jar" ]; then
+    echo "TLC jar not found: $jar" >&2
+    exit 2
+fi
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+tlc() {
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 -metadir "$tmp/$1" -config "$1.cfg" Latchline.tla
+}
+tlc Fenced >"$tmp/fenced.log" 2>&1 || { cat "$tmp/fenced.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/fenced.log"
+grep -F 'distinct states found' "$tmp/fenced.log"
+if tlc Unfenced >"$tmp/unfenced.log" 2>&1; then
+    echo "unfenced control unexpectedly passed" >&2
+    exit 1
+fi
+grep -F 'Invariant PublicationIsCurrent is violated' "$tmp/unfenced.log" || {
+    cat "$tmp/unfenced.log" >&2
+    exit 1
+}

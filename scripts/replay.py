@@ -10,6 +10,8 @@ MODES = {
     "OwnerOnly": "PublicationIsCurrent",
     "LooseReplay": "AckMatchesPublication",
     "ReplayWitness": "NoRetryAcknowledged",
+    "MissingExhaustion": "AttemptBudgetAccounted",
+    "ExhaustionWitness": "NoExhaustionReached",
 }
 NO_WORKER = "no-worker"
 MAX_ATTEMPTS = 3
@@ -38,7 +40,8 @@ def step(state, action, mode):
         issued = {**state["issued"], worker: [*state["issued"][worker], epoch + 1]}
         return {**state, "phase": "leased", "epoch": epoch + 1, "owner": worker, "issued": issued}
     if name == "Expire" and state["phase"] == "leased":
-        return {**state, "phase": "ready", "owner": NO_WORKER}
+        depleted = epoch == MAX_ATTEMPTS and mode != "MissingExhaustion"
+        return {**state, "phase": "exhausted" if depleted else "ready", "owner": NO_WORKER}
     if name == "Commit" and state["phase"] == "leased" and (
         mode == "Unfenced" or (worker == state["owner"] and (mode == "OwnerOnly" or token == epoch))
     ):
@@ -58,6 +61,13 @@ def violated(state, mode):
         state["phase"] != "published" or state["replay"] != [state["owner"], state["published"]]
     ):
         bad.append("AckMatchesPublication")
+    if (state["phase"] == "ready" and state["epoch"] >= MAX_ATTEMPTS) or (
+        state["phase"] == "exhausted"
+        and (state["epoch"] != MAX_ATTEMPTS or state["owner"] != NO_WORKER)
+    ):
+        bad.append("AttemptBudgetAccounted")
+    if mode == "ExhaustionWitness" and state["phase"] == "exhausted":
+        bad.append("NoExhaustionReached")
     if mode == "ReplayWitness" and state["replay"] != [NO_WORKER, 0]:
         bad.append("NoRetryAcknowledged")
     return bad

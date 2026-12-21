@@ -1,7 +1,7 @@
 ----------------------------- MODULE Latchline -----------------------------
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Workers, MaxAttempts, Fenced, CheckEpoch, CheckReplay
+CONSTANTS Workers, MaxAttempts, Fenced, CheckEpoch, CheckReplay, TerminalExpiry
 VARIABLES phase, epoch, owner, issued, published, replay
 
 vars == <<phase, epoch, owner, issued, published, replay>>
@@ -26,7 +26,8 @@ Claim(w) ==
 
 Expire ==
     /\ phase = "leased"
-    /\ phase' = "ready"
+    /\ phase' = IF TerminalExpiry /\ epoch = MaxAttempts
+                THEN "exhausted" ELSE "ready"
     /\ owner' = NoWorker
     /\ UNCHANGED <<epoch, issued, published, replay>>
 
@@ -59,7 +60,7 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 TypeOkay ==
-    /\ phase \in {"ready", "leased", "published"}
+    /\ phase \in {"ready", "leased", "published", "exhausted"}
     /\ epoch \in 0..MaxAttempts
     /\ owner \in Workers \cup {NoWorker}
     /\ issued \in [Workers -> SUBSET (1..MaxAttempts)]
@@ -76,5 +77,14 @@ AckMatchesPublication ==
 \* Deliberately false in the reachability witness, so the positive
 \* safety check cannot pass by disabling all retry acknowledgements.
 NoRetryAcknowledged == replay = <<NoWorker, 0>>
+
+\* A ready job always has a retry available. Exhaustion is terminal and
+\* must have consumed the entire budget without publishing a result.
+AttemptBudgetAccounted ==
+    /\ (phase = "ready" => epoch < MaxAttempts)
+    /\ (phase = "exhausted" => (epoch = MaxAttempts /\ owner = NoWorker))
+
+\* Used only as a reachability witness, not a production invariant.
+NoExhaustionReached == phase # "exhausted"
 
 =============================================================================

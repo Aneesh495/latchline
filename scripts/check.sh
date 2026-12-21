@@ -41,4 +41,6 @@ negative LooseReplay AckMatchesPublication
 grep -F '<AckRetry' "$tmp/LooseReplay.log"
 negative ReplayWitness NoRetryAcknowledged
 grep -F '<AckRetry' "$tmp/ReplayWitness.log"
+negative MissingExhaustion AttemptBudgetAccounted
+negative ExhaustionWitness NoExhaustionReached
 python3 scripts/test_replay.py "$tmp"

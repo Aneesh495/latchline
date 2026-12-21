@@ -6,6 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from replay import step
+
 TRACES = Path(sys.argv.pop(1))
 SCRIPT = Path(__file__).resolve().with_name("replay.py")
 
@@ -42,6 +44,33 @@ class TraceCliTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stderr)
                 self.assertEqual(run.stdout, "")
                 self.assertIn("Trace rejected", run.stderr)
+
+    def test_retry_budget_has_a_distinct_terminal_state(self):
+        for mode, expected in (("MissingExhaustion", "ready"),
+                               ("ExhaustionWitness", "exhausted")):
+            with self.subTest(mode=mode):
+                doc = json.loads((TRACES / f"{mode}.json").read_text(encoding="utf-8"))
+                run = self.run_trace(mode, doc)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(f"Expire(): {expected} epoch=3 owner=no-worker", run.stdout)
+                state = doc["counterexample"]["state"][-1][1]
+                self.assertEqual(state["published"], 0)
+                self.assertEqual(state["replay"], ["no-worker", 0])
+
+    def test_expired_last_attempt_cannot_be_claimed_or_completed(self):
+        mode = "ExhaustionWitness"
+        doc = json.loads((TRACES / f"{mode}.json").read_text(encoding="utf-8"))
+        state = doc["counterexample"]["state"][-1][1]
+        for worker, epochs in state["issued"].items():
+            with self.subTest(worker=worker, action="Claim"):
+                with self.assertRaisesRegex(ValueError, "not enabled"):
+                    step(state, {"name": "Claim", "context": {"w": worker}}, mode)
+            for token in epochs:
+                for action in ("Commit", "AckRetry"):
+                    with self.subTest(worker=worker, token=token, action=action):
+                        with self.assertRaisesRegex(ValueError, "not enabled"):
+                            step(state, {"name": action,
+                                         "context": {"w": worker, "token": token}}, mode)
 
     def test_wrong_profile_does_not_pass(self):
         doc = json.loads((TRACES / "LooseReplay.json").read_text(encoding="utf-8"))

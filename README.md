@@ -10,7 +10,8 @@ The fenced model allows publication only by the current owner and epoch.
 The check is bounded and does not prove liveness or generalize to an
 unbounded production queue.
 
-Run the safety checks, three fault controls and reachability witness with Java and official TLC 1.8.0:
+Run the safety checks, four fault controls and two reachability witnesses
+with Java and official TLC 1.8.0:
 
 ```sh
 sh scripts/check.sh /path/to/tla2tools.jar
@@ -34,6 +35,21 @@ must violate `AckMatchesPublication`; the separate reachability witness
 requires a real `AckRetry` step so the safety check cannot pass vacuously.
 Acknowledgement is modeled separately from external side effects.
 
+### Retry budget
+
+An expired lease reopens the job only when an attempt remains. Expiring
+the final lease sets the explicit `exhausted` state, clears the owner and
+leaves publication and acknowledgement unchanged. Completion, retry
+acknowledgement and claim are all disabled in that state. A worker may
+still finish the final attempt *before* it expires.
+
+`MissingExhaustion` restores the old behavior and leaves an unclaimable job
+marked ready. It must fail `AttemptBudgetAccounted`. `ExhaustionWitness`
+produces a real trace ending in exhaustion under the intended policy; its
+deliberately false `NoExhaustionReached` invariant is used only as an
+existence test. The witness does not prove that all schedules exhaust the
+job, since completion and stuttering are also possible.
+
 ### Replay an exported trace
 
 The check script also uses Python 3 to replay TLC's JSON traces. To inspect
@@ -50,6 +66,6 @@ python3 scripts/replay.py LooseReplay /tmp/latchline-replay.json
 The replay recomputes each transition and rejects missing, reordered, or
 inconsistent states. It returns 0 when the trace reaches exactly the
 chosen profile's expected outcome, not when the model itself is safe.
-Replay is scoped to these four bounded profiles and the pinned TLC export
+Replay is scoped to these six bounded profiles and the pinned TLC export
 shape. It verifies the supplied execution, not coverage of all executions;
 the fenced model check is still required for that bounded coverage.

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -96,6 +97,104 @@ except ValueError:
         with Authority(self.path) as db:
             db.apply(CLAIM)
             db.connection.execute("DELETE FROM authority")
+        with self.assertRaises(ValueError):
+            with Authority(self.path):
+                pass
+
+    def test_invalid_records_rejected_without_repair(self):
+        with Authority(self.path):
+            pass
+        original = durable(initial())
+        def changed(last="index", **fields):
+            record = durable(initial())
+            record["jobs"]["index"].update(fields)
+            record["lastJob"] = last
+            return record
+        malformed = [
+            "not json", "null", "[]", '{"jobs": {}, "jobs": {}, "lastJob": "no-job"}',
+            json.dumps({"jobs": original["jobs"], "lastJob": "bogus"}),
+            json.dumps({"jobs": original["jobs"], "lastJob": "index"}),
+            json.dumps({**original, "online": True}),
+            json.dumps({"jobs": {"index": original["jobs"]["index"]}, "lastJob": "no-job"}),
+            json.dumps(changed(epoch=True)), json.dumps(changed(acked=0)),
+            json.dumps(changed(phase="leased", epoch=1)),
+            json.dumps(changed(phase="published", epoch=1, owner="worker-b", published=2)),
+            json.dumps(changed(phase="exhausted", epoch=1)),
+            json.dumps(changed(phase="cancelled", epoch=1, acked=True)),
+            json.dumps(changed(phase="ready", epoch=2)),
+            json.dumps(changed(phase="leased", epoch=1, owner="worker-a", published=1)),
+            json.dumps(changed(phase="leased", epoch=1, owner="worker-a", acked=True)),
+            json.dumps(changed(phase="published", epoch=1, owner="no-worker", published=1)),
+            json.dumps(changed(phase="cancelled", epoch=1, owner="worker-a")),
+            json.dumps(changed(phase="exhausted", epoch=2, published=1)),
+            json.dumps(changed(phase="ready", epoch=1, owner="worker-b")),
+            json.dumps(changed(phase="leased", epoch=1, owner=[])),
+            json.dumps(changed(phase="ready", epoch=1.0)),
+            json.dumps(changed(phase="ready", epoch=1, published=False)),
+            json.dumps(changed(phase="ready", epoch=1, acked=None)),
+            json.dumps(changed(last="no-job", phase="ready", epoch=1)),
+        ]
+        for raw in malformed:
+            with self.subTest(raw=raw):
+                with sqlite3.connect(self.path) as db:
+                    db.execute("UPDATE authority SET state=?", (raw,))
+                with self.assertRaises(ValueError):
+                    with Authority(self.path):
+                        pass
+                with sqlite3.connect(self.path) as db:
+                    self.assertEqual(db.execute("SELECT state FROM authority").fetchone()[0], raw)
+
+    def test_invalid_record_after_open_blocks_update(self):
+        with Authority(self.path) as db:
+            db.apply(CLAIM)
+            raw = '{"jobs": {}, "lastJob": "index"}'
+            with sqlite3.connect(self.path) as other:
+                other.execute("UPDATE authority SET state=?", (raw,))
+            with self.assertRaises(ValueError):
+                db.apply(COMMIT)
+            self.assertEqual(db.connection.execute("SELECT state FROM authority").fetchone()[0], raw)
+
+    def test_noncanonical_schema_and_extra_rows_fail_closed(self):
+        with Authority(self.path):
+            pass
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA ignore_check_constraints=ON")
+            db.execute("INSERT INTO authority VALUES (2, ?)", (json.dumps(durable(initial())),))
+        with self.assertRaises(ValueError):
+            with Authority(self.path):
+                pass
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM authority").fetchone()[0], 2)
+            db.execute("DELETE FROM authority WHERE id=2")
+            db.execute("ALTER TABLE authority ADD COLUMN other TEXT")
+        with self.assertRaises(ValueError):
+            with Authority(self.path):
+                pass
+
+    def test_wrong_schema_version_and_unversioned_content(self):
+        with Authority(self.path):
+            pass
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA user_version=2")
+        with self.assertRaises(ValueError):
+            with Authority(self.path):
+                pass
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            db.execute("PRAGMA user_version=0")
+        with self.assertRaises(ValueError):
+            with Authority(self.path):
+                pass
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM authority").fetchone()[0], 1)
+
+    def test_unexpected_trigger_blocks_reopening(self):
+        with Authority(self.path):
+            pass
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TRIGGER tamper AFTER UPDATE ON authority "
+                       "BEGIN DELETE FROM authority; END")
         with self.assertRaises(ValueError):
             with Authority(self.path):
                 pass

@@ -299,6 +299,13 @@ transaction to serialize reading, validating and updating the record, with
 SQLite full synchronization. Availability is a property of the scenario
 runner, not a field in the authority database; simulated outage closes the
 connection and recovery opens the existing database without reinitializing it.
+The adapter validates the exact version-1 schema, singleton row, JSON field
+uniqueness, types, per-phase field combinations, and last-modified job on
+every authority read. Invalid records are rejected rather than silently
+reinitialized or repaired; update attempts fail before modifying them.
+These checks reject out-of-model records, but cannot detect a change that
+replaces a record with another valid state. They are not authentication
+or a general database-integrity guarantee.
 
 ```sh
 python3 scripts/sqlite_store.py examples/recovered-pair.json authority.db > persisted.json

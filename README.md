@@ -244,3 +244,31 @@ to the sibling's persisted record.
 This bounded projection assumes atomic durable updates and does not establish
 real filesystem durability or liveness under arbitrary failure. All earlier
 profiles remain unchanged.
+
+### Run your own recovery scenario
+
+The version-1 scenario format is a small JSON command list for the bounded
+two-job model. It supports claim, expire, cancel, commit, ack, crash and
+recover; every command declares whether its model guard should allow it.
+A rejected command leaves the complete state unchanged. Invalid commands
+(unknown names or jobs, malformed tokens, extra fields) are input errors,
+not successful negative tests.
+
+```sh
+python3 scripts/scenario.py run examples/recovered-pair.json > receipt.json
+python3 scripts/scenario.py verify examples/recovered-pair.json receipt.json
+```
+
+The included scenario cancels ingest, publishes index, crashes, rejects a
+request while offline, recovers, rejects the cancelled worker's late
+completion, then acknowledges index's original publication. The receipt
+records every command and complete successor state, including rejected
+commands. Verification recomputes all states and rejects modified or missing
+records; an unexpected outcome exits 2 without emitting a success receipt.
+The test suite also converts the actual TLC recovery witness into scenario
+commands and compares every successor with TLC's trace.
+
+This is a runnable scenario harness for the model, not a real queue service
+or storage engine. Jobs and workers are fixed to the two named model values,
+and attempt tokens are integers 1 and 2. The TLA+ model and its bounded
+exhaustive check remain the authority for the safety properties.

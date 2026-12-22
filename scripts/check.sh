@@ -209,3 +209,8 @@ pair_restart_control() {
 pair_restart_control PairRestartReset 13 'Action property PRDurableAuthority is violated.'
 pair_restart_control PairRestartWitness 12 'Invariant NoRecoveredPair is violated.'
 python3 scripts/test_replay_pair_restart.py "$tmp"
+
+# Exercise the end-user scenario CLI against the actual TLC witness states.
+python3 scripts/test_scenario.py "$tmp"
+python3 scripts/scenario.py run examples/recovered-pair.json >"$tmp/scenario.json"
+python3 scripts/scenario.py verify examples/recovered-pair.json "$tmp/scenario.json"

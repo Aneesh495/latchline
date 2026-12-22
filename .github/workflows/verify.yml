@@ -1,0 +1,44 @@
+name: Verify bounded authority and release candidate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install release build tools
+        run: python -m pip install setuptools==84.2.1 wheel==0.48.0
+      - name: Obtain exact official model checker
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
+            -o "$RUNNER_TEMP/tla2tools.jar"
+          printf '%s  %s\n' 'b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7' "$RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - name: Verify exact source and independently installed wheel
+        run: python scripts/release.py "$RUNNER_TEMP/tla2tools.jar" "$RUNNER_TEMP/latchline-candidate"
+      - name: Verify artifact checksums
+        working-directory: ${{ runner.temp }}/latchline-candidate
+        run: sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: latchline-verified-candidate
+          path: ${{ runner.temp }}/latchline-candidate/
+          if-no-files-found: error

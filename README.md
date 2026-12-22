@@ -424,3 +424,7 @@ check from the extracted archive and the installed wheel verification. It
 records the exact commit, tree, toolchain and artifact digests. This is a
 locally verified release candidate, not an attestation or evidence of a
 published GitHub release. The jar is not included in either artifact.
+
+The included read-only-permissions CI workflow runs the same candidate build
+and uploads its verified outputs as run artifacts. Hosted execution and
+retention are distinct from publication of a versioned release.

@@ -229,3 +229,6 @@ python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.js
 # Exercise every reachable durable record with every valid service command.
 python3 "$root/scripts/test_reachable_dump.py"
 LATCHLINE_TLC_DUMP="$tmp/reachable.dump" python3 "$root/scripts/test_sqlite_coverage.py"
+
+# Reject release-input mistakes before downloads or output changes.
+python3 "$root/scripts/test_release.py"

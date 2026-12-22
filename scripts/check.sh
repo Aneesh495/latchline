@@ -219,6 +219,7 @@ python3 scripts/test_scenario_tlc.py "$jar"
 
 # Replay the same schedule through actual transactions and reopen the database.
 python3 scripts/test_sqlite_store.py
+python3 scripts/test_authority_cli.py
 python3 scripts/sqlite_store.py examples/recovered-pair.json "$tmp/authority.db" >"$tmp/persisted.json"
 cmp "$tmp/scenario.json" "$tmp/persisted.json"
 python3 scripts/scenario_tlc.py "$jar" examples/recovered-pair.json "$tmp/persisted.json"

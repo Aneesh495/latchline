@@ -338,3 +338,27 @@ full states. The reference replay shares the adapter's transition logic, so
 the exhaustive command test checks transactional persistence and integration;
 the independent set comparison checks reachable durable states, not every
 individual edge or unbounded production behavior.
+
+For a small interactive demonstration rather than an entire predetermined
+scenario, use the operational CLI. Each invocation reopens the same local
+database and emits a versioned JSON receipt with the actual durable state.
+Initialization is explicit and refuses existing paths; status and commands
+never create or initialize a missing or unversioned database.
+
+```sh
+python3 scripts/authority_cli.py demo.db init
+python3 scripts/authority_cli.py demo.db claim index worker-a
+python3 scripts/authority_cli.py demo.db commit index worker-a 1
+python3 scripts/authority_cli.py demo.db ack index worker-a 1
+python3 scripts/authority_cli.py demo.db status
+```
+
+Exit status 0 means initialization, read, or applied command; 1 means a
+valid command was rejected by the model guard (with a JSON receipt); 2
+means invalid input, storage, or model error (diagnostic on stderr).
+A command's outcome and state are determined inside the same serialized
+transaction, so competing claims cannot both succeed. A repeated enabled
+acknowledgement may be applied without changing the record. Initialization
+uses exclusive creation; if initialization fails, inspect the remaining file
+rather than automatically replacing it. The CLI remains limited to the fixed
+two jobs, two workers and two attempt tokens of the bounded model.

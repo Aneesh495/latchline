@@ -67,13 +67,14 @@ def validate_record(record):
 class Authority:
     """One serialized authority record; availability belongs to the caller."""
 
-    def __init__(self, path):
-        self.connection = sqlite3.connect(path, isolation_level=None, timeout=5)
+    def __init__(self, path, *, existing=False):
+        target = Path(path).resolve().as_uri() + "?mode=rw" if existing else path
+        self.connection = sqlite3.connect(target, uri=existing, isolation_level=None, timeout=5)
         try:
             self.connection.execute("PRAGMA synchronous=FULL")
             with self.transaction():
                 version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-                if version == 0:
+                if version == 0 and not existing:
                     if self.schema():
                         raise ValueError("unversioned database is not empty")
                     self.connection.execute(SCHEMA)
@@ -121,6 +122,16 @@ class Authority:
         return validate_record(json.loads(rows[0][1], object_pairs_hook=unique_object))
 
     def apply(self, spec, *, checkpoint=None):
+        command(spec)  # Preserve the scenario's required expectation field.
+        return self._execute(spec, expected=spec["expect"], checkpoint=checkpoint)["state"]
+
+    def execute(self, spec):
+        """Return actual outcome without predicting the guard outside the transaction."""
+        if type(spec) is not dict or "expect" in spec:
+            raise ValueError("invalid operational command")
+        return self._execute({**spec, "expect": "applied"})
+
+    def _execute(self, spec, *, expected=None, checkpoint=None):
         action = command(spec)
         if spec["action"] in ("crash", "recover"):
             raise ValueError("availability is managed outside the storage transaction")
@@ -134,8 +145,8 @@ class Authority:
                 result = "applied"
                 if violations(before, after, MODE):
                     raise ValueError("model safety property violated")
-            if result != spec["expect"]:
-                raise ValueError(f"expected {spec['expect']}, got {result}")
+            if expected is not None and result != expected:
+                raise ValueError(f"expected {expected}, got {result}")
             if result == "applied":
                 self.connection.execute("UPDATE authority SET state=? WHERE id=1",
                                         (json.dumps(durable(after)),))
@@ -143,7 +154,7 @@ class Authority:
                 checkpoint("before_commit")
         if checkpoint is not None:
             checkpoint("after_commit")
-        return durable(after)
+        return {"version": 1, "result": result, "state": durable(after)}
 
 
 def run_persisted(document, path):

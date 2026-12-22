@@ -15,10 +15,14 @@ NO_WORKER = "no-worker"
 MODES = {
     "PairCrossExpiry": "JobIsolation",
     "PairMixedWitness": "NoMixedOutcome",
+    "PairCrossCancel": "JobIsolation",
+    "PairCancelWitness": "NoCancelledSiblingAck",
 }
+CANCEL_MODES = {"PairCancelIsolated", "PairCrossCancel", "PairCancelWitness"}
 ACTION_ARGS = {
     "Claim": ("j", "w"),
     "Expire": ("j",),
+    "Cancel": ("j",),
     "Commit": ("j", "w", "token"),
     "AckRetry": ("j", "w", "token"),
 }
@@ -32,8 +36,10 @@ def initial_job():
 def transition(state, action, mode):
     name = action["name"]
     args = action["context"]
-    if action["location"]["module"] != "LatchlinePair":
-        raise ValueError("unexpected action module")
+    module = "LatchlinePairCancel" if name == "Cancel" else "LatchlinePair"
+    if (action["location"]["module"] != module
+            or (name == "Cancel" and mode not in CANCEL_MODES)):
+        raise ValueError("unexpected action module or profile")
     if name not in ACTION_ARGS or not isinstance(args, dict) or set(args) != set(ACTION_ARGS[name]):
         raise ValueError("unexpected action arguments")
     job, worker, token = args["j"], args.get("w"), args.get("token")
@@ -50,6 +56,10 @@ def transition(state, action, mode):
     elif name == "Expire" and phase == "leased":
         expected.update(phase="exhausted" if epoch == MAX_ATTEMPTS else "ready", owner=NO_WORKER)
         if mode == "PairCrossExpiry":
+            jobs = {j: initial_job() for j in JOBS}
+    elif name == "Cancel" and phase == "leased":
+        expected.update(phase="cancelled", owner=NO_WORKER)
+        if mode == "PairCrossCancel":
             jobs = {j: initial_job() for j in JOBS}
     elif name == "Commit" and phase == "leased" and worker == previous["owner"] and token == epoch:
         expected.update(phase="published", published=token)
@@ -73,6 +83,17 @@ def outcome(before, after, mode):
         for j in JOBS for k in JOBS if j != k
     ):
         failures.append("NoMixedOutcome")
+    if mode in CANCEL_MODES and any(
+        before["jobs"][j]["phase"] == "cancelled"
+        and not same(before["jobs"][j], after["jobs"][j])
+        for j in JOBS
+    ):
+        failures.append("CancellationTerminal")
+    if mode == "PairCancelWitness" and any(
+        after["jobs"][j]["phase"] == "cancelled" and after["jobs"][k]["acked"]
+        for j in JOBS for k in JOBS if j != k
+    ):
+        failures.append("NoCancelledSiblingAck")
     return failures, others_changed
 
 

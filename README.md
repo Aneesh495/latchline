@@ -134,3 +134,20 @@ java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
 # The deliberately broken profile should exit 13.
 python3 scripts/replay.py CancelLateFinish /tmp/latchline-cancel.json
 ```
+
+### Cancel one job without cancelling its siblings
+
+The two-job cancellation projection extends the earlier two-job model. Each
+active lease can be cancelled; the target record becomes immutable while the
+other job can still claim, complete, expire or acknowledge its own attempts.
+The complete write-footprint invariant also protects siblings that are already
+published or exhausted.
+
+`PairCancelIsolated` checks 545 reachable states. `PairCrossCancel` is the
+negative control: clearing a sibling's otherwise valid active lease during
+cancellation must violate job isolation. `PairCancelWitness` requires a
+cancelled job and an acknowledged publication on another job to coexist,
+so the check cannot pass by disabling cancellation or completion. The
+independent pair replay checks both counterexamples, including the exact
+record of the sibling. The projection still does not model a real queue
+or prove unbounded liveness.

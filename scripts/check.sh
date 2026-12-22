@@ -91,4 +91,25 @@ pair_control PairCrossExpiry 13 'Action property JobIsolation is violated.'
 pair_control PairMixedWitness 12 'Invariant NoMixedOutcome is violated.'
 python3 scripts/replay_pair.py PairCrossExpiry "$tmp/PairCrossExpiry.json"
 python3 scripts/replay_pair.py PairMixedWitness "$tmp/PairMixedWitness.json"
+# Extend the projection without changing the older pair configurations.
+tlc_pair_cancel() {
+    pc_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$pc_config" -config "$pc_config.cfg" "$@" LatchlinePairCancel.tla
+}
+tlc_pair_cancel PairCancelIsolated >"$tmp/pair-cancel.log" 2>&1 || { cat "$tmp/pair-cancel.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/pair-cancel.log"
+grep -F 'distinct states found' "$tmp/pair-cancel.log"
+pair_cancel_control() {
+    rc=0
+    tlc_pair_cancel "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay_pair.py "$1" "$tmp/$1.json"
+}
+pair_cancel_control PairCrossCancel 13 'Action property JobIsolation is violated.'
+pair_cancel_control PairCancelWitness 12 'Invariant NoCancelledSiblingAck is violated.'
 python3 scripts/test_replay_pair.py "$tmp"

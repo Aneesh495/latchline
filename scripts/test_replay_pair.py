@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from replay_pair import transition
+
 REPLAY = Path(__file__).with_name("replay_pair.py")
 TRACE_DIR = Path(sys.argv.pop(1))
 
@@ -74,6 +76,60 @@ class PairReplayTests(unittest.TestCase):
         document["counterexample"]["action"].pop()
         document["counterexample"]["state"].pop()
         self.assert_rejected(mode, document)
+
+    def test_cancel_fault_and_positive_witness(self):
+        fault = self.invoke("PairCrossCancel")
+        self.assertEqual(fault.returncode, 0, fault.stderr)
+        self.assertIn("Cancel(ingest): ingest=cancelled@1, index=ready@0", fault.stdout)
+        self.assertIn("non-target records changed: index", fault.stdout)
+        witness = self.invoke("PairCancelWitness")
+        self.assertEqual(witness.returncode, 0, witness.stderr)
+        self.assertIn("published@1 (acknowledged)", witness.stdout)
+        self.assertIn("cancelled@1", witness.stdout)
+        self.assertIn("NoCancelledSiblingAck", witness.stdout)
+
+    def test_cancelled_job_is_terminal_while_sibling_completes(self):
+        trace = self.read("PairCrossCancel")["counterexample"]
+        before, cancel, _after = trace["action"][-1]
+        state = transition(before[1], cancel, "PairCancelIsolated")
+        self.assertEqual(state["jobs"]["index"], before[1]["jobs"]["index"])
+        self.assertEqual(state["jobs"]["ingest"]["phase"], "cancelled")
+        for name, context in (
+            ("Claim", {"j": "ingest", "w": "worker-a"}),
+            ("Expire", {"j": "ingest"}),
+            ("Cancel", {"j": "ingest"}),
+            ("Commit", {"j": "ingest", "w": "worker-a", "token": 1}),
+            ("AckRetry", {"j": "ingest", "w": "worker-a", "token": 1}),
+        ):
+            module = "LatchlinePairCancel" if name == "Cancel" else "LatchlinePair"
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "not enabled"):
+                    transition(state, {"name": name, "context": context,
+                                       "location": {"module": module}}, "PairCancelIsolated")
+        for name in ("Commit", "AckRetry"):
+            successor = transition(state, {"name": name,
+                "context": {"j": "index", "w": "worker-a", "token": 1},
+                "location": {"module": "LatchlinePair"}}, "PairCancelIsolated")
+            self.assertEqual(successor["jobs"]["ingest"], state["jobs"]["ingest"])
+            state = successor
+        self.assertTrue(state["jobs"]["index"]["acked"])
+
+    def test_rejects_tampered_cancellation_and_wrong_profile(self):
+        mode = "PairCancelWitness"
+        doc = self.read(mode)
+        for field, value in (("published", 0), ("acked", False), ("owner", "worker-b")):
+            forged = deepcopy(doc)
+            trace = forged["counterexample"]
+            last = trace["action"][-1][2][1]
+            other, = (j for j in last["jobs"] if j != last["lastJob"])
+            for snapshot in (trace["action"][-1][2], trace["state"][-1]):
+                snapshot[1]["jobs"][other][field] = value
+            self.assert_rejected(mode, forged)
+        forged = deepcopy(doc)
+        forged["counterexample"]["action"][-1][1]["location"]["module"] = "LatchlinePair"
+        self.assert_rejected(mode, forged)
+        self.assert_rejected("PairMixedWitness", doc)
+        self.assert_rejected("PairCrossCancel", doc)
 
     def test_rejects_action_state_disagreement(self):
         mode = "PairMixedWitness"

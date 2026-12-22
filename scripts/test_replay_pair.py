@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from replay_pair import transition
+from latchline.replay_pair import transition
 
 REPLAY = Path(__file__).with_name("replay_pair.py")
 TRACE_DIR = Path(sys.argv.pop(1))

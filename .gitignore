@@ -2,3 +2,9 @@
 states/
 *.out
 *_TTrace_*
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+.venv/

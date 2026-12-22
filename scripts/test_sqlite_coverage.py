@@ -11,11 +11,11 @@ import shutil
 import tempfile
 import unittest
 
-from replay_pair import JOBS, WORKERS, MAX_ATTEMPTS
-from replay_pair_restart import durable, initial, step, violations
-from scenario import MODE, command
-from sqlite_store import Authority
-from reachable_dump import key, project_dump, require_same_records
+from latchline.replay_pair import JOBS, WORKERS, MAX_ATTEMPTS
+from latchline.replay_pair_restart import durable, initial, step, violations
+from latchline.scenario import MODE, command
+from latchline.sqlite_store import Authority
+from latchline.reachable_dump import key, project_dump, require_same_records
 
 
 def service_commands():

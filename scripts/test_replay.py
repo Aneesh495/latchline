@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from replay import step
+from latchline.replay import step
 
 TRACES = Path(sys.argv.pop(1))
 SCRIPT = Path(__file__).resolve().with_name("replay.py")

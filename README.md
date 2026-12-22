@@ -11,7 +11,7 @@ The check is bounded and does not prove liveness or generalize to an
 unbounded production queue.
 
 Run the safety checks, four fault controls and two reachability witnesses
-with Java and official TLC 1.8.0:
+with Java and TLC (the verified build is identified below):
 
 ```sh
 sh scripts/check.sh /path/to/tla2tools.jar
@@ -56,9 +56,9 @@ The check script also uses Python 3 to replay TLC's JSON traces. To inspect
 the stale-acknowledgement example separately:
 
 ```sh
-java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+(cd scripts/latchline/models && java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
   -metadir /tmp/latchline-states -dumpTrace json /tmp/latchline-replay.json \
-  -config LooseReplay.cfg Latchline.tla
+  -config LooseReplay.cfg Latchline.tla)
 # TLC exits nonzero on the intentional invariant violation above.
 python3 scripts/replay.py LooseReplay /tmp/latchline-replay.json
 ```
@@ -93,9 +93,9 @@ does not model timing, fairness, or interactions with a real queue.
 Export and independently replay either two-job trace:
 
 ```sh
-java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+(cd scripts/latchline/models && java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
   -metadir /tmp/latchline-pair-states -dumpTrace json /tmp/latchline-pair.json \
-  -config PairCrossExpiry.cfg LatchlinePair.tla
+  -config PairCrossExpiry.cfg LatchlinePair.tla)
 # TLC exits nonzero on the deliberate isolation failure.
 python3 scripts/replay_pair.py PairCrossExpiry /tmp/latchline-pair.json
 ```
@@ -128,9 +128,9 @@ unreachable. The same check script runs all three profiles; the trace CLI
 independently replays the two intentionally failing executions:
 
 ```sh
-java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+(cd scripts/latchline/models && java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
   -metadir /tmp/latchline-cancel-states -dumpTrace json /tmp/latchline-cancel.json \
-  -config CancelLateFinish.cfg LatchlineCancel.tla
+  -config CancelLateFinish.cfg LatchlineCancel.tla)
 # The deliberately broken profile should exit 13.
 python3 scripts/replay.py CancelLateFinish /tmp/latchline-cancel.json
 ```
@@ -184,9 +184,9 @@ effect counts and delivery state. Its direct tests also exercise a stale token,
 a drop, repeated delivery and commands attempted offline.
 
 ```sh
-java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+(cd scripts/latchline/models && java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
   -metadir /tmp/latchline-delivery -dumpTrace json /tmp/latchline-delivery.json \
-  -config DeliveryDuplicate.cfg LatchlineDelivery.tla
+  -config DeliveryDuplicate.cfg LatchlineDelivery.tla)
 # Intentional invariant violation: TLC exits 12.
 python3 scripts/replay_delivery.py DeliveryDuplicate /tmp/latchline-delivery.json
 ```
@@ -212,9 +212,9 @@ faulty recovery re-enables the previous attempt, while the correct model
 rejects that attempt after repeated restarts and leaves the effect count zero.
 
 ```sh
-java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+(cd scripts/latchline/models && java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
   -metadir /tmp/latchline-cancel-delivery -dumpTrace json /tmp/latchline-cd.json \
-  -config CancelDeliveryLost.cfg LatchlineCancelDelivery.tla
+  -config CancelDeliveryLost.cfg LatchlineCancelDelivery.tla)
 # Intentional action-property violation: TLC exits 13.
 python3 scripts/replay_cancel_delivery.py CancelDeliveryLost /tmp/latchline-cd.json
 ```
@@ -362,3 +362,43 @@ acknowledgement may be applied without changing the record. Initialization
 uses exclusive creation; if initialization fails, inspect the remaining file
 rather than automatically replacing it. The CLI remains limited to the fixed
 two jobs, two workers and two attempt tokens of the bounded model.
+
+### Installable local demonstration
+
+The checked-in TLA+ modules and configurations now live in
+`scripts/latchline/models/`; the Python package includes the identical files.
+The source entry points in `scripts/` remain available. The package uses only
+the Python standard library at runtime. Build and install the wheel into a
+fresh environment from a clean checkout:
+
+```sh
+python3 -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-index --no-deps dist/latchline-0.1.0-py3-none-any.whl
+.venv/bin/latchline demo.db init
+.venv/bin/latchline demo.db claim index worker-a
+.venv/bin/latchline demo.db status
+.venv/bin/latchline-scenario run examples/recovered-pair.json > receipt.json
+.venv/bin/latchline-scenario verify examples/recovered-pair.json receipt.json
+.venv/bin/latchline-persist examples/recovered-pair.json scenario.db > persisted.json
+.venv/bin/latchline-certify /path/to/tla2tools.jar examples/recovered-pair.json persisted.json
+python3 scripts/check_package.py dist/latchline-0.1.0-py3-none-any.whl /path/to/tla2tools.jar
+```
+
+Building without isolation requires setuptools (68 or later) and wheel
+already installed. Java and an official TLA+ Tools jar are required only for
+the independent TLC certification and full formal check, not for the local
+authority or scenario replay. Obtain TLC from the upstream
+[TLA+ Tools releases](https://github.com/tlaplus/tlaplus/releases). The exact
+verified jar identifies itself as TLA+ Tools 2.0 (December 16, 2026), upstream
+revision `7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e`, SHA-256
+`b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7`.
+The wheel intentionally does not distribute the upstream jar or its bundled
+dependencies; upstream licensing applies to that separate download. No
+claim is made about other TLC export formats without rerunning checks.
+
+The package check compares every bundled model and configuration byte
+against the source, installs the actual wheel without network dependency
+resolution in a fresh virtual environment, and exercises all four command
+interfaces from a directory outside the repository. It includes rejection
+of both an invalidly altered replay receipt and an invalid certification.

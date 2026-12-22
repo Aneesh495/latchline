@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from scenario import run, verify
+from latchline.scenario import run, verify
 
 FIXTURES = Path(sys.argv.pop())
 ROOT = Path(__file__).resolve().parents[1]

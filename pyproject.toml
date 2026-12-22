@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "latchline"
+version = "0.1.0"
+description = "Bounded TLA+ queue authority models and a transactional SQLite demonstration"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+latchline = "latchline.authority_cli:main"
+latchline-scenario = "latchline.scenario:main"
+latchline-persist = "latchline.sqlite_store:main"
+latchline-certify = "latchline.scenario_tlc:main"
+
+[tool.setuptools]
+package-dir = {"" = "scripts"}
+packages = ["latchline", "latchline.models"]
+
+[tool.setuptools.package-data]
+"latchline.models" = ["*.tla", "*.cfg"]

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from reachable_dump import project_dump, require_same_records
+from latchline.reachable_dump import project_dump, require_same_records
 
 
 STATE = '''State 1:

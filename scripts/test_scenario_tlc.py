@@ -5,8 +5,8 @@ from pathlib import Path
 import sys
 import unittest
 
-from scenario import run
-from scenario_tlc import check
+from latchline.scenario import run
+from latchline.scenario_tlc import check
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = Path(sys.argv.pop()).resolve()

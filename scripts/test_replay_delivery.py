@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from replay_delivery import initial, replay, step, violations
+from latchline.replay_delivery import initial, replay, step, violations
 
 FIXTURES = Path(sys.argv.pop())
 

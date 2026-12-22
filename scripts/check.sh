@@ -15,6 +15,8 @@ if [ ! -f "$jar" ]; then
     exit 2
 fi
 cd "$(dirname "$0")/.."
+root=$PWD
+cd "$root/scripts/latchline/models"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 tlc() {
@@ -34,7 +36,7 @@ negative() {
         cat "$tmp/$1.log" >&2
         exit 1
     }
-    python3 scripts/replay.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay.py" "$1" "$tmp/$1.json"
 }
 negative Unfenced PublicationIsCurrent
 negative OwnerOnly PublicationIsCurrent
@@ -62,11 +64,11 @@ cancel_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay.py" "$1" "$tmp/$1.json"
 }
 cancel_control CancelLateFinish 13 'Action property CancellationTerminal is violated.'
 cancel_control CancelWitness 12 'Invariant NoCancelledReached is violated.'
-python3 scripts/test_replay.py "$tmp"
+python3 "$root/scripts/test_replay.py" "$tmp"
 
 # The two-job projection checks the transition's write footprint separately.
 tlc_pair() {
@@ -89,8 +91,8 @@ pair_control() {
 }
 pair_control PairCrossExpiry 13 'Action property JobIsolation is violated.'
 pair_control PairMixedWitness 12 'Invariant NoMixedOutcome is violated.'
-python3 scripts/replay_pair.py PairCrossExpiry "$tmp/PairCrossExpiry.json"
-python3 scripts/replay_pair.py PairMixedWitness "$tmp/PairMixedWitness.json"
+python3 "$root/scripts/replay_pair.py" PairCrossExpiry "$tmp/PairCrossExpiry.json"
+python3 "$root/scripts/replay_pair.py" PairMixedWitness "$tmp/PairMixedWitness.json"
 # Extend the projection without changing the older pair configurations.
 tlc_pair_cancel() {
     pc_config=$1
@@ -108,11 +110,11 @@ pair_cancel_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay_pair.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay_pair.py" "$1" "$tmp/$1.json"
 }
 pair_cancel_control PairCrossCancel 13 'Action property JobIsolation is violated.'
 pair_cancel_control PairCancelWitness 12 'Invariant NoCancelledSiblingAck is violated.'
-python3 scripts/test_replay_pair.py "$tmp"
+python3 "$root/scripts/test_replay_pair.py" "$tmp"
 
 # Model process availability independently from the persistent authority.
 tlc_restart() {
@@ -131,11 +133,11 @@ restart_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay_restart.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay_restart.py" "$1" "$tmp/$1.json"
 }
 restart_control RestartLostPublication 13 'Action property RestartPreservesAuthority is violated.'
 restart_control RestartWitness 12 'Invariant NoRecoveredAcknowledgment is violated.'
-python3 scripts/test_replay_restart.py "$tmp"
+python3 "$root/scripts/test_replay_restart.py" "$tmp"
 
 # Separate the atomic effect from volatile completion-response delivery.
 tlc_delivery() {
@@ -154,11 +156,11 @@ delivery_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay_delivery.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay_delivery.py" "$1" "$tmp/$1.json"
 }
 delivery_control DeliveryDuplicate 'Invariant EffectExactlyOnce is violated.'
 delivery_control DeliveryWitness 'Invariant NoRecoveredDelivery is violated.'
-python3 scripts/test_replay_delivery.py "$tmp"
+python3 "$root/scripts/test_replay_delivery.py" "$tmp"
 
 # Compose durable cancellation with restart and volatile response delivery.
 tlc_cancel_delivery() {
@@ -179,11 +181,11 @@ cancel_delivery_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay_cancel_delivery.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay_cancel_delivery.py" "$1" "$tmp/$1.json"
 }
 cancel_delivery_control CancelDeliveryLost 13 'Action property CDCancellationTerminal is violated.'
 cancel_delivery_control CancelDeliveryWitness 12 'Invariant NoRecoveredCancellation is violated.'
-python3 scripts/test_replay_cancel_delivery.py "$tmp"
+python3 "$root/scripts/test_replay_cancel_delivery.py" "$tmp"
 
 # Combine the independent per-job authority records with process availability.
 tlc_pair_restart() {
@@ -204,26 +206,26 @@ pair_restart_control() {
         cat "$tmp/$1.log" >&2
         exit 1
     fi
-    python3 scripts/replay_pair_restart.py "$1" "$tmp/$1.json"
+    python3 "$root/scripts/replay_pair_restart.py" "$1" "$tmp/$1.json"
 }
 pair_restart_control PairRestartReset 13 'Action property PRDurableAuthority is violated.'
 pair_restart_control PairRestartWitness 12 'Invariant NoRecoveredPair is violated.'
-python3 scripts/test_replay_pair_restart.py "$tmp"
+python3 "$root/scripts/test_replay_pair_restart.py" "$tmp"
 
 # Exercise the end-user scenario CLI against the actual TLC witness states.
-python3 scripts/test_scenario.py "$tmp"
-python3 scripts/scenario.py run examples/recovered-pair.json >"$tmp/scenario.json"
-python3 scripts/scenario.py verify examples/recovered-pair.json "$tmp/scenario.json"
-python3 scripts/scenario_tlc.py "$jar" examples/recovered-pair.json "$tmp/scenario.json"
-python3 scripts/test_scenario_tlc.py "$jar"
+python3 "$root/scripts/test_scenario.py" "$tmp"
+python3 "$root/scripts/scenario.py" run "$root/examples/recovered-pair.json" >"$tmp/scenario.json"
+python3 "$root/scripts/scenario.py" verify "$root/examples/recovered-pair.json" "$tmp/scenario.json"
+python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.json" "$tmp/scenario.json"
+python3 "$root/scripts/test_scenario_tlc.py" "$jar"
 
 # Replay the same schedule through actual transactions and reopen the database.
-python3 scripts/test_sqlite_store.py
-python3 scripts/test_authority_cli.py
-python3 scripts/sqlite_store.py examples/recovered-pair.json "$tmp/authority.db" >"$tmp/persisted.json"
+python3 "$root/scripts/test_sqlite_store.py"
+python3 "$root/scripts/test_authority_cli.py"
+python3 "$root/scripts/sqlite_store.py" "$root/examples/recovered-pair.json" "$tmp/authority.db" >"$tmp/persisted.json"
 cmp "$tmp/scenario.json" "$tmp/persisted.json"
-python3 scripts/scenario_tlc.py "$jar" examples/recovered-pair.json "$tmp/persisted.json"
+python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.json" "$tmp/persisted.json"
 
 # Exercise every reachable durable record with every valid service command.
-python3 scripts/test_reachable_dump.py
-LATCHLINE_TLC_DUMP="$tmp/reachable.dump" python3 scripts/test_sqlite_coverage.py
+python3 "$root/scripts/test_reachable_dump.py"
+LATCHLINE_TLC_DUMP="$tmp/reachable.dump" python3 "$root/scripts/test_sqlite_coverage.py"

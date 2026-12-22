@@ -7,9 +7,9 @@ import sys
 import tempfile
 import unittest
 
-from replay_pair_restart import initial, durable
-from scenario import run
-from sqlite_store import Authority, run_persisted
+from latchline.replay_pair_restart import initial, durable
+from latchline.scenario import run
+from latchline.sqlite_store import Authority, run_persisted
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples/recovered-pair.json"
@@ -45,7 +45,7 @@ class StoreTests(unittest.TestCase):
             pass
         code = """
 import json, sys
-from sqlite_store import Authority
+from latchline.sqlite_store import Authority
 try:
     with Authority(sys.argv[1]) as db:
         db.apply(json.loads(sys.argv[2]))
@@ -202,7 +202,7 @@ except ValueError:
     def kill(self, point):
         code = """
 import json, os, sys
-from sqlite_store import Authority
+from latchline.sqlite_store import Authority
 with Authority(sys.argv[1]) as db:
     db.apply(json.loads(sys.argv[2]), checkpoint=lambda p: os._exit(73) if p == sys.argv[3] else None)
 """

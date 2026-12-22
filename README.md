@@ -165,3 +165,32 @@ checks of atomic durable transitions, not tests of an actual filesystem or
 network protocol. The trace checker independently recomputes every successor.
 
 Run the complete suite with `sh scripts/check.sh /path/to/tla2tools.jar`.
+
+### Retry after a lost completion response
+
+The delivery extension distinguishes the atomic durable publication/effect
+from a volatile outbound response and the worker's observed completion.
+Network drops and crashes can discard a pending response without undoing
+the effect. A retry presenting the winning worker and token reconstructs
+the response without applying the effect again. Repeated delivery is permitted;
+exactly-once delivery is not claimed.
+
+`DeliveryOnce` checks 324 reachable states with one effect per committed job
+and no responses before publication. `DeliveryDuplicate` deliberately repeats
+the effect on retry; TLC rejects it in four transitions. `DeliveryWitness`
+reaches a successful response after claim, commit, crash with an undelivered
+response, recovery and retry. The independent trace checker rejects altered
+effect counts and delivery state. Its direct tests also exercise a stale token,
+a drop, repeated delivery and commands attempted offline.
+
+```sh
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+  -metadir /tmp/latchline-delivery -dumpTrace json /tmp/latchline-delivery.json \
+  -config DeliveryDuplicate.cfg LatchlineDelivery.tla
+# Intentional invariant violation: TLC exits 12.
+python3 scripts/replay_delivery.py DeliveryDuplicate /tmp/latchline-delivery.json
+```
+
+This is a finite, single-job abstraction with atomic durability assumed.
+It neither implements a database transaction nor guarantees exactly-once
+external side effects, transport delivery or progress during unlimited outages.

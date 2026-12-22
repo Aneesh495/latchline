@@ -136,3 +136,26 @@ restart_control() {
 restart_control RestartLostPublication 13 'Action property RestartPreservesAuthority is violated.'
 restart_control RestartWitness 12 'Invariant NoRecoveredAcknowledgment is violated.'
 python3 scripts/test_replay_restart.py "$tmp"
+
+# Separate the atomic effect from volatile completion-response delivery.
+tlc_delivery() {
+    delivery_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$delivery_config" -config "$delivery_config.cfg" "$@" LatchlineDelivery.tla
+}
+tlc_delivery DeliveryOnce >"$tmp/delivery.log" 2>&1 || { cat "$tmp/delivery.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/delivery.log"
+grep -F 'distinct states found' "$tmp/delivery.log"
+delivery_control() {
+    rc=0
+    tlc_delivery "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 12 ] || ! grep -F "$2" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay_delivery.py "$1" "$tmp/$1.json"
+}
+delivery_control DeliveryDuplicate 'Invariant EffectExactlyOnce is violated.'
+delivery_control DeliveryWitness 'Invariant NoRecoveredDelivery is violated.'
+python3 scripts/test_replay_delivery.py "$tmp"

@@ -31,8 +31,20 @@ def make_archive(commit, target):
     target.write_bytes(gzip.compress(archive, mtime=0))
 
 
-def run(args, directory, env):
-    subprocess.run([str(arg) for arg in args], cwd=directory, env=env, check=True)
+def run(args, directory, env, *, report=None):
+    command = [str(arg) for arg in args]
+    if report is None:
+        subprocess.run(command, cwd=directory, env=env, check=True)
+        return
+    # Persist the stdout/stderr of the actual detached verification, not
+    # a reconstructed or hard-coded summary. Never publish failed checks.
+    with report.open("ab") as out:
+        result = subprocess.run(command, cwd=directory, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out.write(result.stdout)
+        sys.stdout.buffer.write(result.stdout)
+        sys.stdout.buffer.flush()
+        result.check_returncode()
 
 
 def build(archive, directory, env):
@@ -85,8 +97,12 @@ def release(jar, output):
         if first.name != other.name or digest(first) != digest(other):
             raise ValueError("wheel reproducibility failure")
         # Verify the actual source archive and wheel, not the working tree.
-        run(["sh", "scripts/check.sh", jar], a, env)
-        run([sys.executable, "scripts/check_package.py", first, jar], a, env)
+        report = staging / "verification.txt"
+        report.write_text("Archived source verification\n")
+        run(["sh", "scripts/check.sh", jar], a, env, report=report)
+        with report.open("a") as out:
+            out.write("\nInstalled wheel verification\n")
+        run([sys.executable, "scripts/check_package.py", first, jar], a, env, report=report)
         shutil.copyfile(first, staging / first.name)
         receipt = {
             "schema": 1, "commit": commit, "tree": tree, "source_date_epoch": int(epoch),

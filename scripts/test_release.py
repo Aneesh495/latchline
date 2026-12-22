@@ -2,12 +2,15 @@
 """Boundary tests for the clean-HEAD release builder (no tool downloads)."""
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import release
+import verify_candidate
+import json
 
 
 class ReleaseBoundaries(unittest.TestCase):
@@ -61,6 +64,64 @@ class ReleaseBoundaries(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside source checkout"):
                 release.release(self.jar, self.root / "candidate")
         self.assertFalse((self.root / "candidate").exists())
+
+    def test_verification_report_keeps_actual_output_and_failure_status(self):
+        import os
+        report = self.directory / "verification.txt"
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.run([sys.executable, "-c",
+                         "import sys; print('actual failure', file=sys.stderr); sys.exit(7)"],
+                        self.root, os.environ.copy(), report=report)
+        self.assertIn(b"actual failure", report.read_bytes())
+
+    def candidate(self):
+        self.output.mkdir()
+        commit = release.git("rev-parse", "HEAD")
+        tree = release.git("rev-parse", "HEAD^{tree}")
+        release.make_archive(commit, self.output / "latchline-source.tar.gz")
+        (self.output / "latchline-0.1.0-py3-none-any.whl").write_bytes(b"fixture wheel")
+        (self.output / "verification.txt").write_text("fixture report")
+        self.refresh_receipt(commit, tree)
+        return commit, tree
+
+    def refresh_receipt(self, commit, tree):
+        receipt = {"schema": 1, "commit": commit, "tree": tree,
+                   "checks": {"archived_source_check": "passed", "installed_wheel_check": "passed",
+                              "independent_source_builds": 2, "independent_wheel_builds": 2},
+                   "artifacts": {p.name: release.digest(p) for p in self.output.iterdir()
+                                 if p.name not in ("SHA256SUMS", "evidence.json")}}
+        (self.output / "evidence.json").write_text(json.dumps(receipt))
+        (self.output / "SHA256SUMS").write_text("".join(
+            f"{release.digest(p)}  {p.name}\n" for p in sorted(self.output.iterdir())
+            if p.name != "SHA256SUMS"))
+
+    def test_candidate_verifier_matches_git_tree_and_rejects_checksum_drift(self):
+        commit, tree = self.candidate()
+        verify_candidate.verify(self.output, commit, tree)
+        (self.output / "verification.txt").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            verify_candidate.verify(self.output, commit, tree)
+
+    def test_candidate_verifier_rejects_rehashed_altered_source(self):
+        commit, tree = self.candidate()
+        runner = self.root / "runner"
+        runner.chmod(0o644)
+        self.git("add", "runner")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
+                 "commit", "-qm", "mode change")
+        release.make_archive(release.git("rev-parse", "HEAD"),
+                             self.output / "latchline-source.tar.gz")
+        self.refresh_receipt(commit, tree)
+        with self.assertRaisesRegex(ValueError, "archive tree differs"):
+            verify_candidate.verify(self.output, commit, tree)
+
+    def test_candidate_verifier_rejects_wrong_expected_identity_and_extra_file(self):
+        commit, tree = self.candidate()
+        with self.assertRaisesRegex(ValueError, "unexpected candidate commit"):
+            verify_candidate.verify(self.output, "0" * 40, tree)
+        (self.output / "extra").write_text("unlisted")
+        with self.assertRaisesRegex(ValueError, "directory differs"):
+            verify_candidate.verify(self.output, commit, tree)
 
     def test_archive_reproducibility_and_git_mode(self):
         commit = release.git("rev-parse", "HEAD")

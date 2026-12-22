@@ -34,9 +34,10 @@ jobs:
           printf '%s  %s\n' 'b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7' "$RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
       - name: Verify exact source and independently installed wheel
         run: python scripts/release.py "$RUNNER_TEMP/tla2tools.jar" "$RUNNER_TEMP/latchline-candidate"
-      - name: Verify artifact checksums
-        working-directory: ${{ runner.temp }}/latchline-candidate
-        run: sha256sum -c SHA256SUMS
+      - name: Verify artifact checksums and exact archived tree
+        run: |
+          python scripts/verify_candidate.py "$RUNNER_TEMP/latchline-candidate" \
+            "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: latchline-verified-candidate

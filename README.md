@@ -10,7 +10,33 @@ The fenced model allows publication only by the current owner and epoch.
 The check is bounded and does not prove liveness or generalize to an
 unbounded production queue.
 
-Run the safety checks, four fault controls and two reachability witnesses
+## Try it: a worker loses its lease
+
+From a clean checkout with Python 3, create a new demonstration database
+in a temporary directory and run the following commands:
+
+```sh
+db="$(mktemp -d)/authority.db"
+python3 scripts/authority_cli.py "$db" init
+python3 scripts/authority_cli.py "$db" claim ingest worker-a
+python3 scripts/authority_cli.py "$db" expire ingest
+python3 scripts/authority_cli.py "$db" claim ingest worker-b
+# A stale completion returns exit 1 and leaves durable state unchanged.
+python3 scripts/authority_cli.py "$db" commit ingest worker-a 1
+python3 scripts/authority_cli.py "$db" commit ingest worker-b 2
+python3 scripts/authority_cli.py "$db" ack ingest worker-b 2
+python3 scripts/authority_cli.py "$db" status
+```
+
+Every invocation opens a fresh connection. The final JSON shows ingest
+published by worker-b with token 2 and acknowledged; index remains ready.
+This is a bounded, local authority demonstration, not a production queue.
+See the installed gallery below for reproducible scenarios and independent
+model certification.
+
+## Verification
+
+Run the safety checks, fault controls and reachability witnesses
 with Java and TLC (the verified build is identified below):
 
 ```sh
@@ -439,7 +465,21 @@ The output path must be new and outside the checkout. The script checks the
 official jar digest, builds independent source archives and wheels twice from
 the exact committed tree, compares their digests, then runs the full source
 check from the extracted archive and the installed wheel verification. It
-records the exact commit, tree, toolchain and artifact digests. This is a
+records the exact commit, tree, toolchain and artifact digests. The
+candidate includes `verification.txt`, the actual detached source and installed
+wheel check output; it is hashed by both the receipt and checksum manifest.
+The report includes timings and need not be byte-identical across runs.
+From the trusted checkout or a downloaded copy of the verification script,
+verify a candidate without executing any of its downloaded code:
+
+```sh
+python3 scripts/verify_candidate.py /tmp/latchline-candidate \
+  "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
+```
+
+The verifier independently reconstructs the Git tree from archive contents
+and file modes. Use expected IDs from a trusted source; checksums and
+self-reported test output do not establish publisher authenticity. This is a
 locally verified release candidate, not an attestation or evidence of a
 published GitHub release. The jar is not included in either artifact.
 

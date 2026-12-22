@@ -29,6 +29,10 @@ def inspect(wheel):
     expected = {f"latchline/models/{path.name}": path.read_bytes()
                 for path in (ROOT / "scripts/latchline/models").iterdir()
                 if path.suffix in (".tla", ".cfg")}
+    examples = {f"latchline/examples/{path.name}": path.read_bytes()
+                for path in (ROOT / "scripts/latchline/examples").glob("*.json")}
+    if len(examples) != 3:
+        raise ValueError("expected all three authored scenario examples")
     with ZipFile(wheel) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:
@@ -39,6 +43,11 @@ def inspect(wheel):
             raise ValueError("wheel model payload differs from source")
         if any(archive.read(name) != source for name, source in expected.items()):
             raise ValueError("wheel model bytes differ from source")
+        actual_examples = {name for name in names if name.startswith("latchline/examples/")
+                           and name != "latchline/examples/__init__.py"}
+        if actual_examples != set(examples) or any(
+                archive.read(name) != expected_bytes for name, expected_bytes in examples.items()):
+            raise ValueError("wheel example payload differs from source")
         if any(name.endswith(".jar") or "/test_" in name for name in names):
             raise ValueError("wheel contains an unexpected jar or test module")
         metadata = {name.split("/", 1)[0] for name in names
@@ -48,7 +57,7 @@ def inspect(wheel):
         if any(not name.startswith(("latchline/", next(iter(metadata)) + "/"))
                for name in names):
             raise ValueError("wheel contains unnamespaced files")
-    return len(expected)
+    return len(expected), len(examples)
 
 
 def exercise(wheel, jar):
@@ -86,24 +95,34 @@ def exercise(wheel, jar):
         if not ack["state"]["jobs"]["index"]["acked"] or ack["state"] != read["state"]:
             raise ValueError("installed authority failed persistence")
 
-        example = directory / "scenario.json"
-        example.write_bytes((ROOT / "examples/recovered-pair.json").read_bytes())
-        model = checked([scenario, "run", example], directory).stdout
-        receipt = directory / "receipt.json"
-        receipt.write_text(model)
-        checked([scenario, "verify", example, receipt], directory)
-        persisted = checked([persist, example, directory / "persisted.db"], directory).stdout
-        if json.loads(persisted) != json.loads(model):
-            raise ValueError("installed scenario and persistence receipts differ")
-        certification = checked([certify, jar, example, receipt], directory)
-        if "TLC certified all" not in certification.stdout:
-            raise ValueError("installed TLC certification did not report success")
-        bad = json.loads(model)
-        bad["steps"][-1]["state"]["online"] = not bad["steps"][-1]["state"]["online"]
-        receipt.write_text(json.dumps(bad))
-        checked([scenario, "verify", example, receipt], directory, status=2)
-        checked([certify, jar, example, receipt], directory, status=2)
-        print(certification.stdout.strip())
+        for name in ("recovered-pair", "same-worker-retry", "exhausted-pair"):
+            example = directory / f"{name}.json"
+            example.write_text(checked([scenario, "example", name], directory).stdout)
+            expected = json.loads((ROOT / f"scripts/latchline/examples/{name}.json").read_text())
+            if json.loads(example.read_text()) != expected:
+                raise ValueError("installed example differs from its source")
+            model = checked([scenario, "run", example], directory).stdout
+            receipt = directory / f"{name}-receipt.json"
+            receipt.write_text(model)
+            checked([scenario, "verify", example, receipt], directory)
+            persisted = checked([persist, example, directory / f"{name}.db"], directory).stdout
+            if json.loads(persisted) != json.loads(model):
+                raise ValueError("installed scenario and persistence receipts differ")
+            report = checked([scenario, "inspect", example, receipt], directory)
+            if f"Verified {len(expected['steps'])} steps" not in report.stdout:
+                raise ValueError("installed receipt inspection did not verify every step")
+            certification = checked([certify, jar, example, receipt], directory)
+            if f"TLC certified all {len(expected['steps'])} steps" not in certification.stdout:
+                raise ValueError("installed TLC certification did not report success")
+            bad = json.loads(model)
+            bad["steps"][-1]["state"]["online"] = not bad["steps"][-1]["state"]["online"]
+            receipt.write_text(json.dumps(bad))
+            checked([scenario, "verify", example, receipt], directory, status=2)
+            rejected = checked([scenario, "inspect", example, receipt], directory, status=2)
+            if rejected.stdout:
+                raise ValueError("inspection reported a tampered receipt")
+            checked([certify, jar, example, receipt], directory, status=2)
+            print(f"{name}: {certification.stdout.strip()}")
         print("Installed operational, scenario, persistence and certification CLIs passed.")
 
 
@@ -114,12 +133,12 @@ def main():
     args = parser.parse_args()
     try:
         wheel, jar = args.wheel.resolve(), args.jar.resolve()
-        count = inspect(wheel)
+        count, example_count = inspect(wheel)
         exercise(wheel, jar)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Package rejected: {error}", file=sys.stderr)
         return 2
-    print(f"Verified {count} byte-identical TLA+ model/config files.")
+    print(f"Verified {count} byte-identical TLA+ model/config files and {example_count} examples.")
     return 0
 
 

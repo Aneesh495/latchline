@@ -428,3 +428,44 @@ published GitHub release. The jar is not included in either artifact.
 The included read-only-permissions CI workflow runs the same candidate build
 and uploads its verified outputs as run artifacts. Hosted execution and
 retention are distinct from publication of a versioned release.
+
+### Explore the installed scenario gallery
+
+The package includes three authored scenarios. List them or export any one
+as a normal scenario file, then run and verify the complete receipt.
+
+```sh
+latchline-scenario example
+latchline-scenario example same-worker-retry > retry.json
+latchline-scenario run retry.json > retry-receipt.json
+latchline-scenario inspect retry.json retry-receipt.json
+latchline-persist retry.json retry.db > retry-persisted.json
+latchline-certify /path/to/tla2tools.jar retry.json retry-persisted.json
+```
+
+The timeline first recomputes and verifies the entire receipt. If it has been
+altered, the command fails without outputting a misleading partial report.
+Durable changes are separate from volatile availability changes. Rejected
+orders and applied idempotent acknowledgements are both state-preserving,
+but are deliberately displayed as different outcomes.
+
+For example, the same-worker retry case includes:
+
+```text
+04 commit(ingest, worker-a, 1) | rejected | no change
+05 commit(ingest, worker-b, 2) | rejected | no change
+10 ack(ingest, worker-a, 2) | applied | no change
+```
+
+The first stale token is rejected even though the claiming worker is still the
+same; the next command has the current epoch but the wrong worker. The retry
+acknowledgement is enabled without changing a previously acknowledged record.
+
+The `exhausted-pair` example demonstrates a terminal exhausted retry budget,
+a second job publishing successfully on its final attempt before expiry, and
+recovery that preserves publication. The `recovered-pair` example shows
+cancellation racing a late completion alongside a sibling's publication and
+outage recovery. All three are exercised through pure replay, real SQLite
+transactions, installed package entry points, and actual TLA+ guard and state
+certification. The text timeline is a verified replay, not a TLC certificate;
+the certification command is separate.

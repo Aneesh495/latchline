@@ -219,6 +219,18 @@ python3 "$root/scripts/scenario.py" verify "$root/examples/recovered-pair.json" 
 python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.json" "$tmp/scenario.json"
 python3 "$root/scripts/test_scenario_tlc.py" "$jar"
 
+# Check the actual shipped gallery through replay, SQL persistence, and
+# independent TLC guards, not merely the example JSON syntax.
+python3 "$root/scripts/test_scenario_gallery.py"
+for name in same-worker-retry exhausted-pair; do
+    python3 "$root/scripts/scenario.py" example "$name" >"$tmp/$name.json"
+    python3 "$root/scripts/scenario.py" run "$tmp/$name.json" >"$tmp/$name-receipt.json"
+    python3 "$root/scripts/sqlite_store.py" "$tmp/$name.json" "$tmp/$name.db" >"$tmp/$name-persisted.json"
+    cmp "$tmp/$name-receipt.json" "$tmp/$name-persisted.json"
+    python3 "$root/scripts/scenario.py" inspect "$tmp/$name.json" "$tmp/$name-receipt.json"
+    python3 "$root/scripts/scenario_tlc.py" "$jar" "$tmp/$name.json" "$tmp/$name-receipt.json"
+done
+
 # Replay the same schedule through actual transactions and reopen the database.
 python3 "$root/scripts/test_sqlite_store.py"
 python3 "$root/scripts/test_authority_cli.py"

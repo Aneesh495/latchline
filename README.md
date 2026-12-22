@@ -272,3 +272,21 @@ This is a runnable scenario harness for the model, not a real queue service
 or storage engine. Jobs and workers are fixed to the two named model values,
 and attempt tokens are integers 1 and 2. The TLA+ model and its bounded
 exhaustive check remain the authority for the safety properties.
+
+The independent scenario checker compares a receipt against the actual TLA+
+transition relation rather than another invocation of the Python replay.
+
+```sh
+python3 scripts/scenario_tlc.py /path/to/tla2tools.jar examples/recovered-pair.json receipt.json
+```
+
+It generates a deterministic, finite TLC schedule whose steps invoke the
+existing model actions. Rejected commands must be disabled according to
+TLA+'s `ENABLED` operator; otherwise the check fails. An enabled retry may
+leave the authority unchanged and is still an applied command. Every
+complete state is compared with the receipt. A deliberate terminal witness
+is reached only after the final state has been checked, so an unexpectedly
+disabled action cannot silently end the check early. Invalid receipts,
+guard disagreements and missing terminal witnesses exit nonzero. This
+checks the supplied bounded schedule, not all possible schedules; the
+eight exhaustive model checks still run independently.

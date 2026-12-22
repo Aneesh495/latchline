@@ -329,8 +329,12 @@ For each of the 545 records, it forks a closed database file and tries all
 database before comparing its complete durable record to the reference.
 The 13,080 bounded command cases include 1,520 applied commands (136 leave
 the durable record unchanged) and 11,560 guard rejections. The expected
-coverage counts are pinned to detect missed cases. The reference replay
-shares the adapter's transition logic, so this checks transactional
-persistence and command integration, not an independent proof of the
-transition function. The independent TLC model and process-exit tests
-remain separate gates.
+coverage counts are pinned to detect missed cases. The full check also exports
+all 1,154 reachable states of the independent TLC PairRestartDurable model,
+projects away the two volatile fields, and compares the exact set of 545
+durable records against reopened SQLite records. Equal counts alone cannot
+pass that comparison; the dump reader rejects malformed records and duplicate
+full states. The reference replay shares the adapter's transition logic, so
+the exhaustive command test checks transactional persistence and integration;
+the independent set comparison checks reachable durable states, not every
+individual edge or unbounded production behavior.

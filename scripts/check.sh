@@ -192,7 +192,7 @@ tlc_pair_restart() {
     java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
         -metadir "$tmp/$pr_config" -config "$pr_config.cfg" "$@" LatchlinePairRestart.tla
 }
-tlc_pair_restart PairRestartDurable >"$tmp/pair-restart.log" 2>&1 || {
+tlc_pair_restart PairRestartDurable -dump "$tmp/reachable" >"$tmp/pair-restart.log" 2>&1 || {
     cat "$tmp/pair-restart.log" >&2; exit 1
 }
 grep -F 'Model checking completed. No error has been found.' "$tmp/pair-restart.log"
@@ -224,4 +224,5 @@ cmp "$tmp/scenario.json" "$tmp/persisted.json"
 python3 scripts/scenario_tlc.py "$jar" examples/recovered-pair.json "$tmp/persisted.json"
 
 # Exercise every reachable durable record with every valid service command.
-python3 scripts/test_sqlite_coverage.py
+python3 scripts/test_reachable_dump.py
+LATCHLINE_TLC_DUMP="$tmp/reachable.dump" python3 scripts/test_sqlite_coverage.py

@@ -5,7 +5,7 @@ independent model check is a separate gate, not a proof of the SQLite adapter.
 """
 from collections import deque
 from itertools import product
-import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -15,6 +15,7 @@ from replay_pair import JOBS, WORKERS, MAX_ATTEMPTS
 from replay_pair_restart import durable, initial, step, violations
 from scenario import MODE, command
 from sqlite_store import Authority
+from reachable_dump import key, project_dump, require_same_records
 
 
 def service_commands():
@@ -40,10 +41,6 @@ def expected(state, spec):
     return after, "applied"
 
 
-def key(state):
-    return json.dumps(state, sort_keys=True, separators=(",", ":"))
-
-
 class CoverageTests(unittest.TestCase):
     def test_every_durable_record_and_service_command(self):
         commands = tuple(service_commands())
@@ -54,8 +51,9 @@ class CoverageTests(unittest.TestCase):
             first = initial()
             source = root / "state-0.db"
             with Authority(source) as db:
-                self.assertEqual(db.read(), durable(first))
-            seen = {key(durable(first))}
+                record = db.read()
+                self.assertEqual(record, durable(first))
+            seen = {key(record)}
             todo = deque([(first, source)])
             while todo:
                 before, source = todo.popleft()
@@ -70,11 +68,12 @@ class CoverageTests(unittest.TestCase):
                         self.assertEqual(db.apply({**spec, "expect": result}),
                                          durable(after))
                     with Authority(branch) as db:
-                        self.assertEqual(db.read(), durable(after))
+                        record = db.read()
+                        self.assertEqual(record, durable(after))
                     stats[result] += 1
                     if result == "applied" and durable(after) == durable(before):
                         stats["idempotent"] += 1
-                    successor = key(durable(after))
+                    successor = key(record)
                     if successor not in seen:
                         path = root / f"state-{len(seen)}.db"
                         branch.rename(path)
@@ -83,6 +82,12 @@ class CoverageTests(unittest.TestCase):
                     else:
                         branch.unlink()
                 source.unlink()
+        dump = os.environ.get("LATCHLINE_TLC_DUMP")
+        if dump:
+            states, projection = project_dump(dump)
+            self.assertEqual(len(states), 1154)
+            require_same_records(seen, projection)
+            print(f"TLC projection: {len(states)} full states; exact match of {len(projection)} durable records")
         print(f"SQLite coverage: {len(seen)} records, {stats}", flush=True)
         # Pin these counts to the bounded model, so loss of coverage is visible.
         self.assertEqual(len(seen), 545)

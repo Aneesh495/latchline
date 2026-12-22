@@ -159,3 +159,28 @@ delivery_control() {
 delivery_control DeliveryDuplicate 'Invariant EffectExactlyOnce is violated.'
 delivery_control DeliveryWitness 'Invariant NoRecoveredDelivery is violated.'
 python3 scripts/test_replay_delivery.py "$tmp"
+
+# Compose durable cancellation with restart and volatile response delivery.
+tlc_cancel_delivery() {
+    cd_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$cd_config" -config "$cd_config.cfg" "$@" LatchlineCancelDelivery.tla
+}
+tlc_cancel_delivery CancelDeliveryDurable >"$tmp/cancel-delivery.log" 2>&1 || {
+    cat "$tmp/cancel-delivery.log" >&2; exit 1
+}
+grep -F 'Model checking completed. No error has been found.' "$tmp/cancel-delivery.log"
+grep -F 'distinct states found' "$tmp/cancel-delivery.log"
+cancel_delivery_control() {
+    rc=0
+    tlc_cancel_delivery "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay_cancel_delivery.py "$1" "$tmp/$1.json"
+}
+cancel_delivery_control CancelDeliveryLost 13 'Action property CDCancellationTerminal is violated.'
+cancel_delivery_control CancelDeliveryWitness 12 'Invariant NoRecoveredCancellation is violated.'
+python3 scripts/test_replay_cancel_delivery.py "$tmp"

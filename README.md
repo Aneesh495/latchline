@@ -194,3 +194,31 @@ python3 scripts/replay_delivery.py DeliveryDuplicate /tmp/latchline-delivery.jso
 This is a finite, single-job abstraction with atomic durability assumed.
 It neither implements a database transaction nor guarantees exactly-once
 external side effects, transport delivery or progress during unlimited outages.
+
+### Cancellation persists after a crash
+
+The cancellation-delivery composition treats cancellation as part of durable
+authority. A cancelled lease can survive arbitrarily many modeled outages;
+neither the old winning token nor a token from an earlier lease can apply
+an effect after cancellation. A completion that wins before cancellation
+still supports the normal lost-response retry path.
+
+`CancelDeliveryDurable` checks 366 reachable states. The deliberately faulty
+`CancelDeliveryLost` profile reconstructs an old lease during restart and
+violates the terminal-authority action property in four transitions.
+`CancelDeliveryWitness` reaches recovery with cancellation intact, also in
+four transitions. Separate direct trace-checker tests demonstrate that the
+faulty recovery re-enables the previous attempt, while the correct model
+rejects that attempt after repeated restarts and leaves the effect count zero.
+
+```sh
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+  -metadir /tmp/latchline-cancel-delivery -dumpTrace json /tmp/latchline-cd.json \
+  -config CancelDeliveryLost.cfg LatchlineCancelDelivery.tla
+# Intentional action-property violation: TLC exits 13.
+python3 scripts/replay_cancel_delivery.py CancelDeliveryLost /tmp/latchline-cd.json
+```
+
+The ordering is a model of a single atomic authority record, not a clock,
+database durability guarantee, or implementation of cancellation delivery
+to a running worker. Earlier individual and pair profiles are unchanged.

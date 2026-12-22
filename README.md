@@ -69,3 +69,23 @@ chosen profile's expected outcome, not when the model itself is safe.
 Replay is scoped to these six bounded profiles and the pinned TLC export
 shape. It verifies the supplied execution, not coverage of all executions;
 the fenced model check is still required for that bounded coverage.
+
+### Check isolation across two jobs
+
+The same check command also runs the finite two-job projection,
+with two attempt slots per job and two workers. Each action identifies its
+target job. TLC checks that the entire record of every other job is
+unchanged, including its current attempt, publication and acknowledgement.
+
+* **PairIsolated** explores the bounded interleavings with per-job fencing.
+* **PairCrossExpiry** deliberately makes an expiry reset non-target records.
+  TLC must reject it even though each affected job record is locally valid.
+* **PairMixedWitness** deliberately denies the mixed outcome in which one
+  job exhausts its attempts and another acknowledges a committed result.
+  TLC must find that outcome; the denial is not a safety requirement.
+
+This is a projection of the one-job model: it keeps just the current or
+winning token per job and records acknowledgement as a Boolean. The
+single-job configurations still exercise delivery of previously issued
+tokens and preserve the six existing CLI trace profiles. The pair check
+does not model timing, fairness, or interactions with a real queue.

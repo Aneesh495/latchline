@@ -1,6 +1,7 @@
 #!/bin/sh
 # Fail on an unexpected model result, including a false-negative control.
 set -eu
+export PYTHONDONTWRITEBYTECODE=1
 if [ "$#" -ne 1 ]; then
     echo "usage: sh scripts/check.sh PATH_TO_TLA2TOOLS" >&2
     exit 2
@@ -44,3 +45,23 @@ grep -F '<AckRetry' "$tmp/ReplayWitness.log"
 negative MissingExhaustion AttemptBudgetAccounted
 negative ExhaustionWitness NoExhaustionReached
 python3 scripts/test_replay.py "$tmp"
+
+# The two-job projection checks the transition's write footprint separately.
+tlc_pair() {
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$1" -config "$1.cfg" LatchlinePair.tla
+}
+tlc_pair PairIsolated >"$tmp/pair.log" 2>&1 || { cat "$tmp/pair.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/pair.log"
+grep -F 'distinct states found' "$tmp/pair.log"
+
+pair_control() {
+    rc=0
+    tlc_pair "$1" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+}
+pair_control PairCrossExpiry 13 'Action property JobIsolation is violated.'
+pair_control PairMixedWitness 12 'Invariant NoMixedOutcome is violated.'

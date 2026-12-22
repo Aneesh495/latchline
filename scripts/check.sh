@@ -184,3 +184,28 @@ cancel_delivery_control() {
 cancel_delivery_control CancelDeliveryLost 13 'Action property CDCancellationTerminal is violated.'
 cancel_delivery_control CancelDeliveryWitness 12 'Invariant NoRecoveredCancellation is violated.'
 python3 scripts/test_replay_cancel_delivery.py "$tmp"
+
+# Combine the independent per-job authority records with process availability.
+tlc_pair_restart() {
+    pr_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$pr_config" -config "$pr_config.cfg" "$@" LatchlinePairRestart.tla
+}
+tlc_pair_restart PairRestartDurable >"$tmp/pair-restart.log" 2>&1 || {
+    cat "$tmp/pair-restart.log" >&2; exit 1
+}
+grep -F 'Model checking completed. No error has been found.' "$tmp/pair-restart.log"
+grep -F 'distinct states found' "$tmp/pair-restart.log"
+pair_restart_control() {
+    rc=0
+    tlc_pair_restart "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay_pair_restart.py "$1" "$tmp/$1.json"
+}
+pair_restart_control PairRestartReset 13 'Action property PRDurableAuthority is violated.'
+pair_restart_control PairRestartWitness 12 'Invariant NoRecoveredPair is violated.'
+python3 scripts/test_replay_pair_restart.py "$tmp"

@@ -222,3 +222,25 @@ python3 scripts/replay_cancel_delivery.py CancelDeliveryLost /tmp/latchline-cd.j
 The ordering is a model of a single atomic authority record, not a clock,
 database durability guarantee, or implementation of cancellation delivery
 to a running worker. Earlier individual and pair profiles are unchanged.
+
+### Independent per-job recovery
+
+`LatchlinePairRestart` composes two labelled job authority records with a
+service-wide outage. Service actions can change only their own job record;
+crash and recovery must preserve both complete records, including the
+cancelled lease's epoch and the sibling's publication and acknowledgement.
+The service is unavailable while offline. Repeated outages are allowed.
+
+`PairRestartDurable` explores 1,154 reachable states with no property failure.
+`PairRestartReset` deliberately loses a published sibling's record when a
+cancelled job is recovered, violating the durable-authority action property
+after six transitions. `PairRestartWitness` reaches cancellation and a
+separate publication, an outage, recovery, and the publication's retry
+acknowledgement in seven transitions. Both traces are independently replayed,
+including every complete job record and the action arguments. Direct tests
+reject stale or wrong-worker commands, service attempted offline, and changes
+to the sibling's persisted record.
+
+This bounded projection assumes atomic durable updates and does not establish
+real filesystem durability or liveness under arbitrary failure. All earlier
+profiles remain unchanged.

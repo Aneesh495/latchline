@@ -290,3 +290,27 @@ disabled action cannot silently end the check early. Invalid receipts,
 guard disagreements and missing terminal witnesses exit nonzero. This
 checks the supplied bounded schedule, not all possible schedules; the
 eight exhaustive model checks still run independently.
+
+### Transactional authority demonstration
+
+The optional SQLite adapter stores the two bounded job records and last
+modified job as one versioned authority record. It uses an immediate
+transaction to serialize reading, validating and updating the record, with
+SQLite full synchronization. Availability is a property of the scenario
+runner, not a field in the authority database; simulated outage closes the
+connection and recovery opens the existing database without reinitializing it.
+
+```sh
+python3 scripts/sqlite_store.py examples/recovered-pair.json authority.db > persisted.json
+python3 scripts/scenario_tlc.py /path/to/tla2tools.jar examples/recovered-pair.json persisted.json
+```
+
+Use a new database path for each scenario. The full receipt is identical to
+the pure model replay and is independently checked against TLC. Tests exit
+a real subprocess before COMMIT (the old record survives) and after COMMIT
+but before returning a response (the publication survives; a later
+acknowledgement succeeds). A cancelled sibling remains unchanged. Duplicate
+acknowledgements are idempotent; stale leases and malformed commands are
+rejected. This demonstrates process-exit recovery on one local SQLite
+database. It does not test power failure, filesystem faults, distributed
+consensus, external side effects, or exactly-once processing in production.

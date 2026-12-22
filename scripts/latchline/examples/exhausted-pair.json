@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "steps": [
+    {"action": "claim", "job": "ingest", "worker": "worker-a", "expect": "applied"},
+    {"action": "expire", "job": "ingest", "expect": "applied"},
+    {"action": "claim", "job": "ingest", "worker": "worker-b", "expect": "applied"},
+    {"action": "expire", "job": "ingest", "expect": "applied"},
+    {"action": "claim", "job": "ingest", "worker": "worker-a", "expect": "rejected"},
+    {"action": "commit", "job": "ingest", "worker": "worker-b", "token": 2, "expect": "rejected"},
+    {"action": "ack", "job": "ingest", "worker": "worker-b", "token": 2, "expect": "rejected"},
+    {"action": "claim", "job": "index", "worker": "worker-a", "expect": "applied"},
+    {"action": "expire", "job": "index", "expect": "applied"},
+    {"action": "claim", "job": "index", "worker": "worker-b", "expect": "applied"},
+    {"action": "commit", "job": "index", "worker": "worker-b", "token": 2, "expect": "applied"},
+    {"action": "expire", "job": "index", "expect": "rejected"},
+    {"action": "ack", "job": "index", "worker": "worker-b", "token": 2, "expect": "applied"},
+    {"action": "crash", "expect": "applied"},
+    {"action": "crash", "expect": "rejected"},
+    {"action": "recover", "expect": "applied"},
+    {"action": "recover", "expect": "rejected"},
+    {"action": "ack", "job": "index", "worker": "worker-b", "token": 2, "expect": "applied"}
+  ]
+}

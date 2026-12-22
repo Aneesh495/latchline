@@ -18,7 +18,9 @@ latchline-certify = "latchline.scenario_tlc:main"
 
 [tool.setuptools]
 package-dir = {"" = "scripts"}
-packages = ["latchline", "latchline.models"]
+packages = ["latchline", "latchline.models", "latchline.examples"]
 
 [tool.setuptools.package-data]
 "latchline.models" = ["*.tla", "*.cfg"]
+
+"latchline.examples" = ["*.json"]

@@ -2,6 +2,7 @@
 """Run and verify versioned scenarios against Latchline's bounded pair model."""
 import argparse
 import json
+from importlib.resources import files
 from pathlib import Path
 import sys
 
@@ -20,6 +21,11 @@ ACTIONS = {
     "recover": ("PRRecover", ()),
 }
 ARGS = {"job": "j", "worker": "w", "token": "token"}
+EXAMPLES = {
+    "recovered-pair": "cancel a leased job, survive an outage, acknowledge its sibling",
+    "same-worker-retry": "reclaim the same job, reject old epochs, acknowledge idempotently",
+    "exhausted-pair": "exhaust one job; publish another on its final attempt before expiry",
+}
 
 
 def command(spec):
@@ -93,6 +99,52 @@ def load(path):
                       object_pairs_hook=unique, parse_constant=invalid_constant)
 
 
+def example(name):
+    if name not in EXAMPLES:
+        raise ValueError("unknown built-in example")
+    document = load(files("latchline.examples").joinpath(name + ".json"))
+    run(document)  # Never emit a broken bundled scenario.
+    return document
+
+
+def timeline(document, receipt):
+    """Render only an entirely verified receipt; this is not TLC certification."""
+    verify(document, receipt)
+    rows = receipt["steps"]
+    applied = sum(row["result"] == "applied" for row in rows)
+    lines = [f"Verified {len(rows)} steps against {MODE}: "
+             f"{applied} applied, {len(rows) - applied} rejected.",
+             "State changes below are model transitions; TLC certification is separate."]
+    before = receipt["initial"]
+
+    def diff(result, key, old, new):
+        if old != new:
+            result.append(f"{key}: {json.dumps(old)} -> {json.dumps(new)}")
+
+    for row in rows:
+        after, spec = row["state"], row["command"]
+        name = spec["action"]
+        _, fields = ACTIONS[name]
+        arguments = ", ".join(str(spec[field]) for field in fields)
+        durable_changes, volatile_changes = [], []
+        for job in JOBS:
+            for field in ("phase", "epoch", "owner", "published", "acked"):
+                diff(durable_changes, f"{job}.{field}",
+                     before["jobs"][job][field], after["jobs"][job][field])
+        diff(durable_changes, "lastJob", before["lastJob"], after["lastJob"])
+        for field in ("online", "interruptedPair"):
+            diff(volatile_changes, field, before[field], after[field])
+        changes = []
+        if durable_changes:
+            changes.append("durable: " + "; ".join(durable_changes))
+        if volatile_changes:
+            changes.append("volatile: " + "; ".join(volatile_changes))
+        lines.append(f"{row['step']:02d} {name}({arguments}) | {row['result']} | "
+                     + (" | ".join(changes) if changes else "no change"))
+        before = after
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="operation", required=True)
@@ -100,11 +152,24 @@ def main():
     check = sub.add_parser("verify")
     check.add_argument("scenario", type=Path)
     check.add_argument("receipt", type=Path)
+    inspect = sub.add_parser("inspect", help="verify a receipt, then display its state changes")
+    inspect.add_argument("scenario", type=Path)
+    inspect.add_argument("receipt", type=Path)
+    gallery = sub.add_parser("example", help="list examples or export one as JSON")
+    gallery.add_argument("name", nargs="?", choices=EXAMPLES)
     args = parser.parse_args()
     try:
+        if args.operation == "example":
+            if args.name is None:
+                print("\n".join(f"{name}: {description}" for name, description in EXAMPLES.items()))
+            else:
+                print(json.dumps(example(args.name), indent=2, sort_keys=True))
+            return 0
         document = load(args.scenario)
         if args.operation == "run":
             print(json.dumps(run(document), indent=2, sort_keys=True))
+        elif args.operation == "inspect":
+            print(timeline(document, load(args.receipt)))
         else:
             verify(document, load(args.receipt))
             print("Scenario receipt verified.")

@@ -222,3 +222,6 @@ python3 scripts/test_sqlite_store.py
 python3 scripts/sqlite_store.py examples/recovered-pair.json "$tmp/authority.db" >"$tmp/persisted.json"
 cmp "$tmp/scenario.json" "$tmp/persisted.json"
 python3 scripts/scenario_tlc.py "$jar" examples/recovered-pair.json "$tmp/persisted.json"
+
+# Exercise every reachable durable record with every valid service command.
+python3 scripts/test_sqlite_coverage.py

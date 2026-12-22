@@ -314,3 +314,16 @@ acknowledgements are idempotent; stale leases and malformed commands are
 rejected. This demonstrates process-exit recovery on one local SQLite
 database. It does not test power failure, filesystem faults, distributed
 consensus, external side effects, or exactly-once processing in production.
+
+The coverage test starts with a newly initialized authority database and
+explores every reachable durable record by applying actual service commands.
+For each of the 545 records, it forks a closed database file and tries all
+24 syntactically valid service commands, then closes and reopens the resulting
+database before comparing its complete durable record to the reference.
+The 13,080 bounded command cases include 1,520 applied commands (136 leave
+the durable record unchanged) and 11,560 guard rejections. The expected
+coverage counts are pinned to detect missed cases. The reference replay
+shares the adapter's transition logic, so this checks transactional
+persistence and command integration, not an independent proof of the
+transition function. The independent TLC model and process-exit tests
+remain separate gates.

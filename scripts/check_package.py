@@ -89,6 +89,17 @@ def exercise(wheel, jar):
                                       directory, status=1).stdout)
         if applied["result"] != "applied" or rejected["result"] != "rejected" or applied["state"] != rejected["state"]:
             raise ValueError("inconsistent installed command receipts")
+        snapshot = db.read_bytes()
+        report = json.loads(checked([authority, db, "explain"], directory).stdout)
+        outcomes = {(entry["command"]["action"], entry["command"]["job"],
+                     entry["command"].get("worker"), entry["command"].get("token")):
+                    (entry["outcome"], entry["reason"]) for entry in report["commands"]}
+        if (report["state"] != applied["state"] or len(report["commands"]) != 24
+                or outcomes[("commit", "index", "worker-b", 1)] != ("rejected", "owner")
+                or outcomes[("commit", "index", "worker-a", 2)] != ("rejected", "token")
+                or outcomes[("commit", "index", "worker-a", 1)] != ("applied", None)
+                or db.read_bytes() != snapshot):
+            raise ValueError("installed guard catalogue disagrees with authority")
         checked([authority, db, "commit", "index", "worker-a", "1"], directory)
         ack = json.loads(checked([authority, db, "ack", "index", "worker-a", "1"], directory).stdout)
         read = json.loads(checked([authority, db, "status"], directory).stdout)

@@ -7,9 +7,10 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from .replay_pair import JOBS, WORKERS, MAX_ATTEMPTS, NO_JOB, NO_WORKER, initial_job
+from .replay_pair import JOBS, WORKERS, MAX_ATTEMPTS, NO_JOB, NO_WORKER, initial_job, GuardRejected
 from .replay_pair_restart import durable, initial, mixed_pending, step, violations
-from .scenario import MODE, command, load, run
+from .scenario import MODE, ACTIONS, command, load, run
+from itertools import product
 
 
 SCHEMA = ("CREATE TABLE authority (id INTEGER PRIMARY KEY CHECK(id=1), "
@@ -67,11 +68,15 @@ def validate_record(record):
 class Authority:
     """One serialized authority record; availability belongs to the caller."""
 
-    def __init__(self, path, *, existing=False):
-        target = Path(path).resolve().as_uri() + "?mode=rw" if existing else path
+    def __init__(self, path, *, existing=False, read_only=False):
+        existing = existing or read_only
+        self.read_only = read_only
+        mode = "ro" if read_only else "rw"
+        target = Path(path).resolve().as_uri() + "?mode=" + mode if existing else path
         self.connection = sqlite3.connect(target, uri=existing, isolation_level=None, timeout=5)
         try:
-            self.connection.execute("PRAGMA synchronous=FULL")
+            if not self.read_only:
+                self.connection.execute("PRAGMA synchronous=FULL")
             with self.transaction():
                 version = self.connection.execute("PRAGMA user_version").fetchone()[0]
                 if version == 0 and not existing:
@@ -99,7 +104,7 @@ class Authority:
 
     @contextmanager
     def transaction(self):
-        self.connection.execute("BEGIN IMMEDIATE")
+        self.connection.execute("BEGIN" if self.read_only else "BEGIN IMMEDIATE")
         try:
             yield
             self.connection.execute("COMMIT")
@@ -121,6 +126,14 @@ class Authority:
             raise ValueError("invalid durable authority row")
         return validate_record(json.loads(rows[0][1], object_pairs_hook=unique_object))
 
+    def explain(self):
+        """Evaluate every service command against one non-mutating snapshot."""
+        with self.transaction():
+            record = self.read()
+            state = {**record, "online": True, "interruptedPair": False}
+            return {"version": 1, "result": "explained", "state": record,
+                    "commands": catalogue(state)}
+
     def apply(self, spec, *, checkpoint=None):
         command(spec)  # Preserve the scenario's required expectation field.
         return self._execute(spec, expected=spec["expect"], checkpoint=checkpoint)["state"]
@@ -139,7 +152,7 @@ class Authority:
             before = {**self.read(), "online": True, "interruptedPair": False}
             try:
                 after = step(before, action, MODE)
-            except ValueError:
+            except GuardRejected:
                 after, result = before, "rejected"
             else:
                 result = "applied"
@@ -155,6 +168,29 @@ class Authority:
         if checkpoint is not None:
             checkpoint("after_commit")
         return {"version": 1, "result": result, "state": durable(after)}
+
+
+def catalogue(state):
+    """Use the very same transition function as execution, never a parallel guard table."""
+    domains = {"job": JOBS, "worker": WORKERS, "token": range(1, MAX_ATTEMPTS + 1)}
+    entries = []
+    for name, (_, fields) in ACTIONS.items():
+        if name in ("crash", "recover"):
+            continue
+        for values in product(*(domains[f] for f in fields)):
+            spec = {"action": name, **dict(zip(fields, values))}
+            action = command({**spec, "expect": "applied"})
+            try:
+                after = step(state, action, MODE)
+            except GuardRejected as error:
+                outcome, reason = "rejected", error.reason
+            else:
+                if violations(state, after, MODE):
+                    raise ValueError("model safety property violated")
+                outcome = "applied-no-change" if durable(after) == durable(state) else "applied"
+                reason = None
+            entries.append({"command": spec, "outcome": outcome, "reason": reason})
+    return entries
 
 
 def run_persisted(document, path):

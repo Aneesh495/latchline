@@ -33,6 +33,12 @@ def initial_job():
             "published": 0, "acked": False}
 
 
+class GuardRejected(ValueError):
+    def __init__(self, name, job, reason):
+        self.reason = reason
+        super().__init__(f"{name} is not enabled for {job}: {reason}")
+
+
 def transition(state, action, mode):
     name = action["name"]
     args = action["context"]
@@ -51,24 +57,31 @@ def transition(state, action, mode):
     phase, epoch = previous["phase"], previous["epoch"]
     expected = dict(previous)
     jobs = dict(state["jobs"])
-    if name == "Claim" and phase == "ready" and epoch < MAX_ATTEMPTS:
+    required_phase = {"Claim": "ready", "Expire": "leased", "Cancel": "leased",
+                      "Commit": "leased", "AckRetry": "published"}[name]
+    if phase != required_phase:
+        raise GuardRejected(name, job, "phase")
+    if name == "Claim" and epoch >= MAX_ATTEMPTS:
+        raise GuardRejected(name, job, "attempt-limit")
+    if name in ("Commit", "AckRetry"):
+        if worker != previous["owner"]:
+            raise GuardRejected(name, job, "owner")
+        if token != (epoch if name == "Commit" else previous["published"]):
+            raise GuardRejected(name, job, "token")
+    if name == "Claim":
         expected.update(phase="leased", epoch=epoch + 1, owner=worker)
-    elif name == "Expire" and phase == "leased":
+    elif name == "Expire":
         expected.update(phase="exhausted" if epoch == MAX_ATTEMPTS else "ready", owner=NO_WORKER)
         if mode == "PairCrossExpiry":
             jobs = {j: initial_job() for j in JOBS}
-    elif name == "Cancel" and phase == "leased":
+    elif name == "Cancel":
         expected.update(phase="cancelled", owner=NO_WORKER)
         if mode == "PairCrossCancel":
             jobs = {j: initial_job() for j in JOBS}
-    elif name == "Commit" and phase == "leased" and worker == previous["owner"] and token == epoch:
+    elif name == "Commit":
         expected.update(phase="published", published=token)
-    elif name == "AckRetry" and (
-        phase == "published" and worker == previous["owner"] and token == previous["published"]
-    ):
+    elif name == "AckRetry":
         expected["acked"] = True
-    else:
-        raise ValueError(f"{name} is not enabled for {job}")
     jobs[job] = expected
     return {"jobs": jobs, "lastJob": job}
 

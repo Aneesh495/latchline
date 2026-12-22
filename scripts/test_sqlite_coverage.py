@@ -59,6 +59,12 @@ class CoverageTests(unittest.TestCase):
                 before, source = todo.popleft()
                 # Every starting file was reached from the original database
                 # through an actual command, never by seeding a model record.
+                with Authority(source, read_only=True) as db:
+                    report = db.explain()
+                self.assertEqual(report["state"], durable(before))
+                predicted = {key(entry["command"]): entry for entry in report["commands"]}
+                self.assertEqual(len(report["commands"]), len(commands))
+                self.assertEqual(set(predicted), {key(spec) for spec in commands})
                 for spec in commands:
                     after, result = expected(before, spec)
                     branch = root / "branch.db"
@@ -70,6 +76,13 @@ class CoverageTests(unittest.TestCase):
                     with Authority(branch) as db:
                         record = db.read()
                         self.assertEqual(record, durable(after))
+                    entry = predicted[key(spec)]
+                    self.assertEqual(entry["outcome"], "applied-no-change"
+                                     if result == "applied" and record == durable(before) else result)
+                    if result == "rejected":
+                        self.assertIn(entry["reason"], ("phase", "owner", "token", "attempt-limit"))
+                    else:
+                        self.assertIsNone(entry["reason"])
                     stats[result] += 1
                     if result == "applied" and durable(after) == durable(before):
                         stats["idempotent"] += 1
@@ -88,7 +101,7 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(len(states), 1154)
             require_same_records(seen, projection)
             print(f"TLC projection: {len(states)} full states; exact match of {len(projection)} durable records")
-        print(f"SQLite coverage: {len(seen)} records, {stats}", flush=True)
+        print(f"SQLite coverage and guard catalogue: {len(seen)} records, {stats}", flush=True)
         # Pin these counts to the bounded model, so loss of coverage is visible.
         self.assertEqual(len(seen), 545)
         self.assertEqual(stats, {"applied": 1520, "rejected": 11560, "idempotent": 136})

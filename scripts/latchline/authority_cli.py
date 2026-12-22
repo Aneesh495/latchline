@@ -17,6 +17,7 @@ def main():
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("init", help="create a new authority database exclusively")
     sub.add_parser("status", help="read the current durable authority")
+    sub.add_parser("explain", help="inspect all command guards on a read-only snapshot")
     for name, (_, fields) in ACTIONS.items():
         if name in ("crash", "recover"):
             continue
@@ -38,10 +39,12 @@ def main():
                 with db.transaction():
                     receipt = {"version": 1, "result": "initialized", "state": db.read()}
         else:
-            with Authority(args.database, existing=True) as db:
+            with Authority(args.database, existing=True, read_only=args.operation in ("status", "explain")) as db:
                 if args.operation == "status":
                     with db.transaction():
                         receipt = {"version": 1, "result": "read", "state": db.read()}
+                elif args.operation == "explain":
+                    receipt = db.explain()
                 else:
                     _, fields = ACTIONS[args.operation]
                     receipt = db.execute({"action": args.operation,

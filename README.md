@@ -348,6 +348,7 @@ never create or initialize a missing or unversioned database.
 ```sh
 python3 scripts/authority_cli.py demo.db init
 python3 scripts/authority_cli.py demo.db claim index worker-a
+python3 scripts/authority_cli.py demo.db explain
 python3 scripts/authority_cli.py demo.db commit index worker-a 1
 python3 scripts/authority_cli.py demo.db ack index worker-a 1
 python3 scripts/authority_cli.py demo.db status
@@ -362,6 +363,18 @@ acknowledgement may be applied without changing the record. Initialization
 uses exclusive creation; if initialization fails, inspect the remaining file
 rather than automatically replacing it. The CLI remains limited to the fixed
 two jobs, two workers and two attempt tokens of the bounded model.
+
+`explain` reads one consistent SQLite snapshot using a read-only connection
+and lists all 24 concrete service commands. Each entry contains the command,
+its outcome (`applied`, `applied-no-change`, or `rejected`), and a rejection
+reason (`phase`, `owner`, `token`, or `attempt-limit`) when applicable.
+The diagnostic uses the same transition function as execution; it is not a
+reservation or a promise that an action will still be enabled in a later
+transaction. A concurrently uncommitted write does not appear in its report.
+A malformed or missing database produces an error, not a fabricated
+catalogue. The exhaustive integration test compares every prediction against
+the actual SQLite transaction result over all 545 reachable durable records.
+
 
 ### Installable local demonstration
 

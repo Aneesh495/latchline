@@ -48,8 +48,10 @@ python3 scripts/test_replay.py "$tmp"
 
 # The two-job projection checks the transition's write footprint separately.
 tlc_pair() {
+    pair_config=$1
+    shift
     java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
-        -metadir "$tmp/$1" -config "$1.cfg" LatchlinePair.tla
+        -metadir "$tmp/$pair_config" -config "$pair_config.cfg" "$@" LatchlinePair.tla
 }
 tlc_pair PairIsolated >"$tmp/pair.log" 2>&1 || { cat "$tmp/pair.log" >&2; exit 1; }
 grep -F 'Model checking completed. No error has been found.' "$tmp/pair.log"
@@ -57,7 +59,7 @@ grep -F 'distinct states found' "$tmp/pair.log"
 
 pair_control() {
     rc=0
-    tlc_pair "$1" >"$tmp/$1.log" 2>&1 || rc=$?
+    tlc_pair "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
     if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
         cat "$tmp/$1.log" >&2
         exit 1
@@ -65,3 +67,6 @@ pair_control() {
 }
 pair_control PairCrossExpiry 13 'Action property JobIsolation is violated.'
 pair_control PairMixedWitness 12 'Invariant NoMixedOutcome is violated.'
+python3 scripts/replay_pair.py PairCrossExpiry "$tmp/PairCrossExpiry.json"
+python3 scripts/replay_pair.py PairMixedWitness "$tmp/PairMixedWitness.json"
+python3 scripts/test_replay_pair.py "$tmp"

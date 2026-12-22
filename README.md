@@ -89,3 +89,21 @@ winning token per job and records acknowledgement as a Boolean. The
 single-job configurations still exercise delivery of previously issued
 tokens and preserve the six existing CLI trace profiles. The pair check
 does not model timing, fairness, or interactions with a real queue.
+
+Export and independently replay either two-job trace:
+
+```sh
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+  -metadir /tmp/latchline-pair-states -dumpTrace json /tmp/latchline-pair.json \
+  -config PairCrossExpiry.cfg LatchlinePair.tla
+# TLC exits nonzero on the deliberate isolation failure.
+python3 scripts/replay_pair.py PairCrossExpiry /tmp/latchline-pair.json
+```
+
+The replay recomputes each full job record and rejects forged changes,
+including changes to a non-target record that appear in both copies of
+the trace snapshot. The faulty profile must produce its first isolation
+violation on the final action. The witness profile must preserve
+isolation and end with exhaustion and acknowledged publication in
+different jobs. Replaying one execution complements the model check;
+it does not establish state-space coverage on its own.

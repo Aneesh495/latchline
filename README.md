@@ -336,8 +336,13 @@ durable records against reopened SQLite records. Equal counts alone cannot
 pass that comparison; the dump reader rejects malformed records and duplicate
 full states. The reference replay shares the adapter's transition logic, so
 the exhaustive command test checks transactional persistence and integration;
-the independent set comparison checks reachable durable states, not every
-individual edge or unbounded production behavior.
+the independent set comparison checks reachable durable states. A second TLC
+certificate checks the observed result for every record and command: rejections
+must be disabled, and applied commands must be enabled and have exactly the
+observed durable successor. This includes enabled no-change acknowledgments,
+which a transition graph could omit. False guard and false successor controls
+must fail at their respective invariants. This establishes bounded online
+service-edge agreement, not unbounded production behavior or all I/O faults.
 
 For a small interactive demonstration rather than an entire predetermined
 scenario, use the operational CLI. Each invocation reopens the same local

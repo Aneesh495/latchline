@@ -85,6 +85,7 @@ hardware faults.
 | Pure Python replay | Complete trace and receipt transitions are internally consistent | Independent proof of the model |
 | SQLite command coverage | 545 reopened durable records × 24 commands, guard and successor checks | Every production interleaving or independent transition semantics |
 | TLC state projection | Exact equality of all 545 durable records from both implementations | Equality of every transition edge or real I/O fault behavior |
+| TLC edge certificate | All 13,080 observed online SQLite outcomes and durable successor records checked against actual model action enabledness and successor uniqueness | Offline service calls or unbounded I/O faults |
 | TLC scenario certificate | Each declared applied/rejected command matches the actual TLA+ action/guard, with a terminal witness | All schedules beyond that bounded scenario |
 | Wheel/archive smoke | A detached consumer can install the package, use all four CLIs, and certify a real receipt | Hosted CI or an independently published release |
 

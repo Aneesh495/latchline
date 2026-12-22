@@ -240,8 +240,9 @@ cmp "$tmp/scenario.json" "$tmp/persisted.json"
 python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.json" "$tmp/persisted.json"
 
 # Exercise every reachable durable record with every valid service command.
+python3 "$root/scripts/test_edge_tlc.py" "$jar"
 python3 "$root/scripts/test_reachable_dump.py"
-LATCHLINE_TLC_DUMP="$tmp/reachable.dump" python3 "$root/scripts/test_sqlite_coverage.py"
+LATCHLINE_TLC_DUMP="$tmp/reachable.dump" LATCHLINE_TLC_JAR="$jar" python3 "$root/scripts/test_sqlite_coverage.py"
 
 # Reject release-input mistakes before downloads or output changes.
 python3 "$root/scripts/test_release.py"

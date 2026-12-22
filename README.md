@@ -402,3 +402,25 @@ against the source, installs the actual wheel without network dependency
 resolution in a fresh virtual environment, and exercises all four command
 interfaces from a directory outside the repository. It includes rejection
 of both an invalidly altered replay receipt and an invalid certification.
+
+### Architecture and release candidates
+
+See [architecture and assurance boundaries](docs/architecture.md) for the state
+machine, transaction flow and exact limitations of each verification layer.
+For a release candidate, use the pinned official
+[TLA+ Tools v1.8.0 download](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)
+and a clean Git checkout with Python 3.12, setuptools 84.2.1 and wheel 0.48.0
+(the locally verified build toolchain), Java 21, Git and tar.
+
+```sh
+python3 scripts/release.py /path/to/tla2tools.jar /tmp/latchline-candidate
+(cd /tmp/latchline-candidate && sha256sum -c SHA256SUMS)
+```
+
+The output path must be new and outside the checkout. The script checks the
+official jar digest, builds independent source archives and wheels twice from
+the exact committed tree, compares their digests, then runs the full source
+check from the extracted archive and the installed wheel verification. It
+records the exact commit, tree, toolchain and artifact digests. This is a
+locally verified release candidate, not an attestation or evidence of a
+published GitHub release. The jar is not included in either artifact.

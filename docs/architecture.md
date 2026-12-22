@@ -1,0 +1,94 @@
+# Architecture and assurance boundaries
+
+Latchline is a deliberately finite authority system: two job names, two worker
+names and at most two attempts per job in the persistent projection. Its TLA+
+models are the specification; Python exposes the same transition vocabulary as
+a playable local demonstration. It is not a distributed queue.
+
+```mermaid
+flowchart LR
+  C[Operational CLI] --> A[Authority.execute]
+  S[Scenario runner] --> A
+  S --> P[Pure transition replay]
+  A --> P
+  A --> D[(SQLite singleton record)]
+  P --> R[Versioned receipt]
+  A --> R
+  R --> T[Independent TLC schedule certificate]
+  M[TLA+ modules and configurations] --> T
+  M --> X[Exhaustive bounded model check]
+  X --> E[Exact durable state set]
+  D --> E
+```
+
+The record includes each job's phase, epoch, owner, published epoch and retry
+acknowledgement, plus the identity of the last modified job. The availability
+flag and outage witness are volatile model fields, not persisted authority.
+The transition checks distinguish an enabled action that leaves state untouched
+(e.g. a retry acknowledgement) from a rejected action.
+
+## Lease state and terminal behavior
+
+```mermaid
+stateDiagram-v2
+  [*] --> Ready
+  Ready --> Leased: claim / epoch advances
+  Leased --> Ready: expire / attempts remain
+  Leased --> Exhausted: expire / final attempt
+  Leased --> Cancelled: cancel
+  Leased --> Published: commit / exact owner and epoch
+  Published --> Published: acknowledge matching publication
+```
+
+A lease's identity is the complete job, worker, and epoch tuple. A stale token
+cannot be relabelled with a newer epoch even when the worker identity matches.
+Cancellation and exhaustion are terminal; a sibling's complete record is
+untouched by another job's action. Publication is not a proof of an external
+side effect, and acknowledgement is not an exactly-once delivery guarantee.
+
+## Transaction path
+
+```mermaid
+sequenceDiagram
+  participant CLI
+  participant Authority
+  participant SQLite
+  CLI->>Authority: apply command with immutable token
+  Authority->>SQLite: BEGIN IMMEDIATE
+  Authority->>SQLite: read and validate schema + record
+  Authority->>Authority: check guard, transition, invariants
+  alt enabled
+    Authority->>SQLite: store durable successor
+  else rejected
+    Note over Authority,SQLite: record unchanged
+  end
+  Authority->>SQLite: COMMIT
+  Authority-->>CLI: outcome + complete durable record
+```
+
+The connection enables SQLite FULL synchronous mode and serializes read,
+validation and update inside one transaction. A valid but rejected command
+receives an unchanged record. A malformed command or invalid database causes a
+diagnostic instead of an implicit reset. A process halted before COMMIT leaves
+the original record; after COMMIT but before returning a response, the record
+contains the committed publication. Tests exercise both process-exit boundaries.
+The final receipt is emitted only after the transaction returns. This is
+local process-exit durability, not a simulation of power loss or storage
+hardware faults.
+
+## What each verification layer establishes
+
+| Layer | Evidence | Does not establish |
+| --- | --- | --- |
+| Exhaustive TLA+ check | All reachable states in each pinned finite profile satisfy its stated invariants and action properties | Unbounded correctness, fairness or liveness |
+| Deliberate controls and witnesses | Exact failure property or designated reachable outcome, plus independently replayed trace | Safety of deliberately broken profiles |
+| Pure Python replay | Complete trace and receipt transitions are internally consistent | Independent proof of the model |
+| SQLite command coverage | 545 reopened durable records × 24 commands, guard and successor checks | Every production interleaving or independent transition semantics |
+| TLC state projection | Exact equality of all 545 durable records from both implementations | Equality of every transition edge or real I/O fault behavior |
+| TLC scenario certificate | Each declared applied/rejected command matches the actual TLA+ action/guard, with a terminal witness | All schedules beyond that bounded scenario |
+| Wheel/archive smoke | A detached consumer can install the package, use all four CLIs, and certify a real receipt | Hosted CI or an independently published release |
+
+The state model is finite so each check is repeatable, its coverage denominator
+is explicit, and a regression can be replayed. Extending the system to
+arbitrary jobs, wall-clock leases, multiple processes or durable external
+effects requires new model obligations and tests, not just larger limits.

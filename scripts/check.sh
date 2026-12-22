@@ -44,6 +44,28 @@ negative ReplayWitness NoRetryAcknowledged
 grep -F '<AckRetry' "$tmp/ReplayWitness.log"
 negative MissingExhaustion AttemptBudgetAccounted
 negative ExhaustionWitness NoExhaustionReached
+# Cancellation composes with the original actions but has a separate terminal
+# action property; the older six profiles retain their original specification.
+tlc_cancel() {
+    cancel_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$cancel_config" -config "$cancel_config.cfg" "$@" LatchlineCancel.tla
+}
+tlc_cancel CancelFenced >"$tmp/cancel.log" 2>&1 || { cat "$tmp/cancel.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/cancel.log"
+grep -F 'distinct states found' "$tmp/cancel.log"
+cancel_control() {
+    rc=0
+    tlc_cancel "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay.py "$1" "$tmp/$1.json"
+}
+cancel_control CancelLateFinish 13 'Action property CancellationTerminal is violated.'
+cancel_control CancelWitness 12 'Invariant NoCancelledReached is violated.'
 python3 scripts/test_replay.py "$tmp"
 
 # The two-job projection checks the transition's write footprint separately.

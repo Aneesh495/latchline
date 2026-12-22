@@ -72,6 +72,56 @@ class TraceCliTests(unittest.TestCase):
                             step(state, {"name": action,
                                          "context": {"w": worker, "token": token}}, mode)
 
+    def test_cancelled_attempt_cannot_be_reopened_or_acknowledged(self):
+        doc = json.loads((TRACES / "CancelWitness.json").read_text(encoding="utf-8"))
+        run = self.run_trace("CancelWitness", doc)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("Cancel(): cancelled epoch=1 owner=no-worker", run.stdout)
+        state = doc["counterexample"]["state"][-1][1]
+        self.assertEqual(state["published"], 0)
+        self.assertEqual(state["replay"], ["no-worker", 0])
+        forbidden = [
+            {"name": "Claim", "context": {"w": "worker-b"}},
+            {"name": "Expire"},
+            {"name": "Cancel"},
+            *({"name": name, "context": {"w": "worker-a", "token": 1}}
+              for name in ("Commit", "AckRetry", "LateCommit")),
+        ]
+        for action in forbidden:
+            with self.subTest(action=action):
+                with self.assertRaisesRegex(ValueError, "not enabled"):
+                    step(state, action, "CancelFenced")
+
+    def test_completion_before_cancellation_is_not_revoked(self):
+        doc = json.loads((TRACES / "CancelWitness.json").read_text(encoding="utf-8"))
+        leased = doc["counterexample"]["state"][1][1]
+        won = step(leased, {"name": "Commit", "context": {"w": "worker-a", "token": 1}},
+                   "CancelFenced")
+        self.assertEqual(won["published"], 1)
+        with self.assertRaisesRegex(ValueError, "not enabled"):
+            step(won, {"name": "Cancel"}, "CancelFenced")
+
+    def test_late_finish_mutant_needs_exact_previously_issued_token(self):
+        mode = "CancelLateFinish"
+        doc = json.loads((TRACES / f"{mode}.json").read_text(encoding="utf-8"))
+        run = self.run_trace(mode, doc)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("LateCommit(worker-a, 1): published", run.stdout)
+        self.assertIn("final transition violates CancellationTerminal", run.stdout)
+        for context in ({"w": "worker-a", "token": 2},
+                        {"w": "worker-b", "token": 1},
+                        {"w": "worker-a", "token": True}):
+            with self.subTest(context=context):
+                tampered = json.loads(json.dumps(doc))
+                tampered["counterexample"]["action"][-1][1]["context"] = context
+                self.assertEqual(self.run_trace(mode, tampered).returncode, 2)
+        tampered = json.loads(json.dumps(doc))
+        trace = tampered["counterexample"]
+        trace["action"][-1][2][1]["published"] = 0
+        trace["state"][-1][1]["published"] = 0
+        self.assertEqual(self.run_trace(mode, tampered).returncode, 2)
+        self.assertEqual(self.run_trace("CancelWitness", doc).returncode, 2)
+
     def test_wrong_profile_does_not_pass(self):
         doc = json.loads((TRACES / "LooseReplay.json").read_text(encoding="utf-8"))
         run = self.run_trace("ReplayWitness", doc)

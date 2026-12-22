@@ -107,3 +107,30 @@ violation on the final action. The witness profile must preserve
 isolation and end with exhaustion and acknowledged publication in
 different jobs. Replaying one execution complements the model check;
 it does not establish state-space coverage on its own.
+
+### Cancellation racing completion
+
+The cancellation extension reuses the original single-job actions and adds a
+terminal transition while a lease is active. When cancellation wins, ownership
+is cleared without deleting the issued attempt tokens. The job cannot be
+claimed, expired, completed or acknowledged again. If a fenced completion wins
+first, its publication is not revoked by this model's cancellation operation.
+Cancellation of an unleased job, delivery of cancellation to a worker, external
+side effects and wall-clock ordering are outside this extension.
+
+`CancelFenced` checks 71 reachable states, including the entire job record
+remaining unchanged after cancellation. `CancelLateFinish` deliberately permits
+a correctly issued current token to publish after cancellation; it must fail
+the **action** property `CancellationTerminal`, even though publication's epoch
+is correct. `CancelWitness` must reach a cancelled state with an issued token,
+demonstrating that the safety property is not passing because cancellation is
+unreachable. The same check script runs all three profiles; the trace CLI
+independently replays the two intentionally failing executions:
+
+```sh
+java -cp /path/to/tla2tools.jar tlc2.TLC -workers 1 -noGenerateSpecTE \
+  -metadir /tmp/latchline-cancel-states -dumpTrace json /tmp/latchline-cancel.json \
+  -config CancelLateFinish.cfg LatchlineCancel.tla
+# The deliberately broken profile should exit 13.
+python3 scripts/replay.py CancelLateFinish /tmp/latchline-cancel.json
+```

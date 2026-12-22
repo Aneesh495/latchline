@@ -12,9 +12,13 @@ MODES = {
     "ReplayWitness": "NoRetryAcknowledged",
     "MissingExhaustion": "AttemptBudgetAccounted",
     "ExhaustionWitness": "NoExhaustionReached",
+    "CancelLateFinish": "CancellationTerminal",
+    "CancelWitness": "NoCancelledReached",
 }
 NO_WORKER = "no-worker"
 MAX_ATTEMPTS = 3
+CANCEL_MODES = {"CancelFenced", "CancelLateFinish", "CancelWitness"}
+CANCEL_TRACE_VARS = ["phase", "owner", "epoch", "issued", "published", "replay"]
 
 
 def same(actual, expected):
@@ -27,6 +31,9 @@ def step(state, action, mode):
     args = action.get("context", {})
     keys = {"Claim": {"w"}, "Expire": set(), "Commit": {"w", "token"},
             "AckRetry": {"w", "token"}}
+    if mode in CANCEL_MODES:
+        keys["Cancel"] = set()
+        keys["LateCommit"] = {"w", "token"}
     if name not in keys or not isinstance(args, dict) or set(args) != keys[name]:
         raise ValueError("unsupported action or arguments")
     worker = args.get("w")
@@ -50,10 +57,16 @@ def step(state, action, mode):
         mode == "LooseReplay" or (worker == state["owner"] and token == state["published"])
     ):
         return {**state, "replay": [worker, token]}
+    if name == "Cancel" and state["phase"] == "leased":
+        return {**state, "phase": "cancelled", "owner": NO_WORKER}
+    if name == "LateCommit" and mode == "CancelLateFinish" and (
+        state["phase"] == "cancelled" and token == epoch
+    ):
+        return {**state, "phase": "published", "published": token, "owner": worker}
     raise ValueError("action is not enabled by this model")
 
 
-def violated(state, mode):
+def violated(state, mode, previous=None):
     bad = []
     if state["published"] != (state["epoch"] if state["phase"] == "published" else 0):
         bad.append("PublicationIsCurrent")
@@ -70,6 +83,17 @@ def violated(state, mode):
         bad.append("NoExhaustionReached")
     if mode == "ReplayWitness" and state["replay"] != [NO_WORKER, 0]:
         bad.append("NoRetryAcknowledged")
+    if state["phase"] == "cancelled" and (
+        state["epoch"] == 0 or state["owner"] != NO_WORKER
+        or state["published"] != 0 or state["replay"] != [NO_WORKER, 0]
+    ):
+        bad.append("CancelledClean")
+    if mode in CANCEL_MODES and previous is not None and (
+        previous["phase"] == "cancelled" and not same(previous, state)
+    ):
+        bad.append("CancellationTerminal")
+    if mode == "CancelWitness" and state["phase"] == "cancelled":
+        bad.append("NoCancelledReached")
     return bad
 
 
@@ -79,7 +103,8 @@ def replay(document, mode):
     workers = ("worker-a",) if mode == "OwnerOnly" else ("worker-a", "worker-b")
     current = {"phase": "ready", "epoch": 0, "owner": NO_WORKER, "published": 0,
                "issued": {w: [] for w in workers}, "replay": [NO_WORKER, 0]}
-    if not same(document["vars"], ["phase", "epoch", "owner", "issued", "published", "replay"]):
+    variables = CANCEL_TRACE_VARS if mode in CANCEL_MODES else ["phase", "epoch", "owner", "issued", "published", "replay"]
+    if not same(document["vars"], variables):
         raise ValueError("trace variables do not match Latchline")
     if not isinstance(actions, list) or not actions or not isinstance(states, list):
         raise ValueError("expected a nonempty finite action trace and its state list")
@@ -89,10 +114,11 @@ def replay(document, mode):
     for number, (before, action, after) in enumerate(actions, 1):
         if not same(before, [number, current]):
             raise ValueError(f"step {number} does not start at the preceding state")
+        previous = current
         current = step(current, action, mode)
         if not same(after, [number + 1, current]) or not same(after, states[number]):
             raise ValueError(f"step {number} does not produce the recorded next state")
-        failures = violated(current, mode)
+        failures = violated(current, mode, previous)
         expected = [MODES[mode]] if number == len(actions) else []
         if failures != expected:
             raise ValueError(f"step {number} does not match the expected invariant outcome")
@@ -118,7 +144,8 @@ def main():
         print(f"Trace rejected: {error}", file=sys.stderr)
         return 2
     print("\n".join(lines))
-    print(f"Verified {len(lines)} transitions; final state violates {MODES[args.mode]}.")
+    outcome = "final transition violates" if args.mode == "CancelLateFinish" else "final state violates"
+    print(f"Verified {len(lines)} transitions; {outcome} {MODES[args.mode]}.")
     return 0
 
 

@@ -113,3 +113,26 @@ pair_cancel_control() {
 pair_cancel_control PairCrossCancel 13 'Action property JobIsolation is violated.'
 pair_cancel_control PairCancelWitness 12 'Invariant NoCancelledSiblingAck is violated.'
 python3 scripts/test_replay_pair.py "$tmp"
+
+# Model process availability independently from the persistent authority.
+tlc_restart() {
+    restart_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$restart_config" -config "$restart_config.cfg" "$@" LatchlineRestart.tla
+}
+tlc_restart RestartDurable >"$tmp/restart.log" 2>&1 || { cat "$tmp/restart.log" >&2; exit 1; }
+grep -F 'Model checking completed. No error has been found.' "$tmp/restart.log"
+grep -F 'distinct states found' "$tmp/restart.log"
+restart_control() {
+    rc=0
+    tlc_restart "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne "$2" ] || ! grep -F "$3" "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2
+        exit 1
+    fi
+    python3 scripts/replay_restart.py "$1" "$tmp/$1.json"
+}
+restart_control RestartLostPublication 13 'Action property RestartPreservesAuthority is violated.'
+restart_control RestartWitness 12 'Invariant NoRecoveredAcknowledgment is violated.'
+python3 scripts/test_replay_restart.py "$tmp"

@@ -151,3 +151,17 @@ so the check cannot pass by disabling cancellation or completion. The
 independent pair replay checks both counterexamples, including the exact
 record of the sibling. The projection still does not model a real queue
 or prove unbounded liveness.
+
+### Durable authority across process restart
+
+`LatchlineRestart.tla` separates process availability from the durable lease
+and publication record. Claims, expirations, commits and retry acknowledgments
+are disabled while offline. A crash or restart cannot alter any durable field;
+the model permits repeated outages. `RestartLostPublication.cfg` deliberately
+forgets a completed result and checks that the authority transition property
+rejects it. `RestartWitness.cfg` checks reachability of publication, an outage
+before acknowledgment, recovery and successful retry. These are bounded model
+checks of atomic durable transitions, not tests of an actual filesystem or
+network protocol. The trace checker independently recomputes every successor.
+
+Run the complete suite with `sh scripts/check.sh /path/to/tla2tools.jar`.

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "batches": [
+    [
+      {
+        "action": "claim",
+        "job": "ingest",
+        "worker": "worker-a"
+      },
+      {
+        "action": "claim",
+        "job": "index",
+        "worker": "worker-b"
+      }
+    ],
+    [
+      {
+        "action": "commit",
+        "job": "ingest",
+        "worker": "worker-a",
+        "token": 1
+      },
+      {
+        "action": "commit",
+        "job": "index",
+        "worker": "worker-b",
+        "token": 1
+      }
+    ],
+    [
+      {
+        "action": "ack",
+        "job": "ingest",
+        "worker": "worker-a",
+        "token": 1
+      },
+      {
+        "action": "ack",
+        "job": "index",
+        "worker": "worker-b",
+        "token": 1
+      }
+    ]
+  ]
+}

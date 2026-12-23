@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "batches": [
+    [
+      {
+        "action": "claim",
+        "job": "index",
+        "worker": "worker-a"
+      },
+      {
+        "action": "claim",
+        "job": "index",
+        "worker": "worker-b"
+      }
+    ]
+  ]
+}

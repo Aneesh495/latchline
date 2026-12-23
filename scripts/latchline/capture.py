@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+from importlib.resources import files
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,22 @@ from .replay import same
 from .replay_pair_restart import durable, initial
 from .scenario import ACTIONS, command, load, loads
 from .sqlite_store import validate_record
+
+
+EXAMPLES = {
+    "competing-claims": "Two workers compete for one lease; exactly one wins.",
+    "independent-jobs": "Two workers claim, commit and acknowledge separate jobs in parallel.",
+    "stale-worker": "Expire and reclaim a job; reject stale owner and epoch; acknowledge twice.",
+}
+
+
+def example(name):
+    """Read a known packaged experiment, never an arbitrary resource path."""
+    if name not in EXAMPLES:
+        raise ValueError(f"unknown capture example: {name}")
+    document = loads(files("latchline.capture_examples").joinpath(name + ".json").read_text(encoding="utf-8"))
+    _plan(document)
+    return document
 
 
 def _plan(document):
@@ -107,14 +124,26 @@ def save(document, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("plan", type=Path)
-    parser.add_argument("output", type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--list-examples", action="store_true", help="list packaged capture plans as JSON")
+    modes.add_argument("--example", choices=EXAMPLES, help="run a packaged plan; supply only the output path")
+    parser.add_argument("paths", nargs="*", type=Path, metavar="PATH",
+                        help="PLAN OUTPUT, or OUTPUT with --example")
     args = parser.parse_args()
+    if args.list_examples:
+        if args.paths:
+            parser.error("--list-examples takes no paths")
+        print(json.dumps(EXAMPLES, sort_keys=True))
+        return 0
+    if len(args.paths) != (1 if args.example else 2):
+        parser.error("expected OUTPUT with --example, otherwise PLAN OUTPUT")
+    output = args.paths[-1]
     try:
-        if args.output.exists() or args.output.is_symlink():
-            raise FileExistsError(f"output already exists: {args.output}")
-        history = capture(load(args.plan))
-        order = save(history, args.output)
+        if output.exists() or output.is_symlink():
+            raise FileExistsError(f"output already exists: {output}")
+        plan = example(args.example) if args.example else load(args.paths[0])
+        history = capture(plan)
+        order = save(history, output)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Capture rejected: {error}", file=sys.stderr)
         return 2

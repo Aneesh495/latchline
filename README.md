@@ -64,6 +64,9 @@ The installed experiment gallery also runs without authoring a plan:
 
 ```sh
 latchline-capture --list-examples
+latchline-capture --show-example stale-worker > custom-plan.json
+# Edit custom-plan.json, then validate its structure without executing commands.
+latchline-capture --validate-plan custom-plan.json
 latchline-capture --example stale-worker stale-history.json
 latchline-history stale-history.json --explain
 ```

@@ -149,7 +149,16 @@ def exercise(wheel, jar):
             path = directory / f"gallery-{name}-trace.json"
             reported = json.loads(checked([capture, "--example", name, captured_path], directory).stdout)
             doc = json.loads(captured_path.read_bytes())
+            exported = json.loads(checked([capture, "--show-example", name], directory).stdout)
+            export_path = directory / f"gallery-{name}-plan.json"
+            export_path.write_text(json.dumps(exported))
+            summary = json.loads(checked([capture, "--validate-plan", export_path], directory).stdout)
+            if summary != {"version": 1, "batch_sizes": list(map(len, exported["batches"])),
+                           "operations": len(doc["operations"])}:
+                raise ValueError("installed editable plan summary differs from capture")
             packaged_plan = json.loads((ROOT / f"scripts/latchline/capture_examples/{name}.json").read_bytes())
+            if exported != packaged_plan:
+                raise ValueError("installed plan export differs from packaged source")
             if [r["command"] for r in doc["operations"]] != [
                     command for batch in packaged_plan["batches"] for command in batch]:
                 raise ValueError("installed experiment did not execute the packaged plan")

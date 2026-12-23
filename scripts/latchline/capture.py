@@ -127,6 +127,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--list-examples", action="store_true", help="list packaged capture plans as JSON")
     modes.add_argument("--example", choices=EXAMPLES, help="run a packaged plan; supply only the output path")
+    modes.add_argument("--show-example", choices=EXAMPLES, help="print an editable example plan as JSON")
+    modes.add_argument("--validate-plan", type=Path, help="validate a plan without launching any operations")
     parser.add_argument("paths", nargs="*", type=Path, metavar="PATH",
                         help="PLAN OUTPUT, or OUTPUT with --example")
     args = parser.parse_args()
@@ -134,6 +136,21 @@ def main():
         if args.paths:
             parser.error("--list-examples takes no paths")
         print(json.dumps(EXAMPLES, sort_keys=True))
+        return 0
+    if args.show_example or args.validate_plan is not None:
+        if args.paths:
+            parser.error("--show-example and --validate-plan take no positional paths")
+        try:
+            if args.show_example:
+                report = example(args.show_example)
+            else:
+                batches = _plan(load(args.validate_plan))
+                report = {"version": 1, "batch_sizes": list(map(len, batches)),
+                          "operations": sum(map(len, batches))}
+        except (OSError, ValueError) as error:
+            print(f"Capture rejected: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, sort_keys=True, indent=2))
         return 0
     if len(args.paths) != (1 if args.example else 2):
         parser.error("expected OUTPUT with --example, otherwise PLAN OUTPUT")

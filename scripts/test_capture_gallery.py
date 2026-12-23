@@ -41,6 +41,32 @@ class CaptureGalleryTests(unittest.TestCase):
         self.assertTrue(all(isinstance(value, str) and value for value in listing.values()))
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_export_and_validate_custom_plan(self):
+        document = json.loads(self.run_cli("--show-example", "independent-jobs").stdout)
+        self.assertEqual([len(batch) for batch in document["batches"]], [2, 2, 2])
+        path = self.root / "custom-plan.json"
+        # Edit a real packaged plan, then run the ordinary entry point.
+        document["batches"] = document["batches"][:2]
+        path.write_text(json.dumps(document))
+        summary = json.loads(self.run_cli("--validate-plan", path).stdout)
+        self.assertEqual(summary, {"version": 1, "batch_sizes": [2, 2], "operations": 4})
+        self.assertEqual(set(self.root.iterdir()), {path})
+        output = self.root / "custom-history.json"
+        self.run_cli(path, output)
+        history = json.loads(output.read_text())
+        self.assertEqual(len(history["operations"]), 4)
+        self.assertEqual(len(explain(history)["steps"]), 4)
+
+    def test_export_and_validation_invalid_inputs(self):
+        bad = self.root / "bad.json"
+        bad.write_text('{"version":1,"batches":[[]]}')
+        for args in (("--show-example", "../x"), ("--show-example", "stale-worker", bad),
+                     ("--validate-plan", bad), ("--validate-plan", self.root / "missing.json"),
+                     ("--validate-plan", bad, self.root / "out.json")):
+            with self.subTest(args=args):
+                self.assertFalse(self.run_cli(*args, status=2).stdout)
+        self.assertEqual(set(self.root.iterdir()), {bad})
+
     def test_competing_claims_only_one_wins(self):
         doc, details = self.capture_example("competing-claims")
         self.assertEqual(sorted(row["receipt"]["result"] for row in doc["operations"]),

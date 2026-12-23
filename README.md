@@ -294,6 +294,11 @@ records; an unexpected outcome exits 2 without emitting a success receipt.
 The test suite also converts the actual TLC recovery witness into scenario
 commands and compares every successor with TLC's trace.
 
+A rejected command means a specific model guard was disabled. Structural or
+internal model errors invalidate the entire receipt, even when rejection was
+expected. A failure inside the transition evaluator is not evidence that a
+policy correctly rejected a command.
+
 This is a runnable scenario harness for the model, not a real queue service
 or storage engine. Jobs and workers are fixed to the two named model values,
 and attempt tokens are integers 1 and 2. The TLA+ model and its bounded

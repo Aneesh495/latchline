@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from .replay import same
-from .replay_pair import JOBS, WORKERS, MAX_ATTEMPTS
+from .replay_pair import JOBS, WORKERS, MAX_ATTEMPTS, GuardRejected
 from .replay_pair_restart import initial, step, violations
 
 MODE = "PairRestartDurable"
@@ -61,8 +61,8 @@ def run(document):
             action = command(spec)
             try:
                 successor = step(current, action, MODE)
-            except ValueError:
-                # Only fully validated commands can be rejected by a model guard.
+            except GuardRejected:
+                # A disabled guard is an expected rejection, not a model error.
                 successor, result = current, "rejected"
             else:
                 result = "applied"

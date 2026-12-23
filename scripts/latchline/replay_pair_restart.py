@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from .replay import same
-from .replay_pair import JOBS, NO_JOB, initial_job, transition, outcome
+from .replay_pair import JOBS, NO_JOB, initial_job, transition, outcome, GuardRejected
 
 MODES = {"PairRestartReset": "PRDurableAuthority",
          "PairRestartWitness": "NoRecoveredPair"}
@@ -37,7 +37,7 @@ def step(state, action, mode):
         raise ValueError("wrong action module")
     if name in SERVICE:
         if not state["online"]:
-            raise ValueError("service is offline")
+            raise GuardRejected(name, action["context"].get("j"), "offline")
         mapped = SERVICE[name]
         pair_action = {**action, "name": mapped,
                        "location": {"module": "LatchlinePairCancel" if mapped == "Cancel"
@@ -54,7 +54,9 @@ def step(state, action, mode):
             result["jobs"] = {j: initial_job() if record["phase"] == "published" else record
                               for j, record in state["jobs"].items()}
         return result
-    raise ValueError("action not enabled")
+    if name in ("PRCrash", "PRRecover"):
+        raise GuardRejected(name, NO_JOB, "availability")
+    raise ValueError("unknown availability action")
 
 
 def violations(before, after, mode):

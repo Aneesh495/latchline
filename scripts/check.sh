@@ -214,6 +214,7 @@ python3 "$root/scripts/test_replay_pair_restart.py" "$tmp"
 
 # Exercise the end-user scenario CLI against the actual TLC witness states.
 python3 "$root/scripts/test_scenario.py" "$tmp"
+python3 "$root/scripts/test_scenario_contract.py"
 python3 "$root/scripts/scenario.py" run "$root/examples/recovered-pair.json" >"$tmp/scenario.json"
 python3 "$root/scripts/scenario.py" verify "$root/examples/recovered-pair.json" "$tmp/scenario.json"
 python3 "$root/scripts/scenario_tlc.py" "$jar" "$root/examples/recovered-pair.json" "$tmp/scenario.json"

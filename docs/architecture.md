@@ -89,7 +89,8 @@ hardware faults.
 | TLC state projection | Exact equality of all 545 durable records from both implementations | Equality of every transition edge or real I/O fault behavior |
 | TLC edge certificate | All 13,080 observed online SQLite outcomes and durable successor records checked against actual model action enabledness and successor uniqueness | Offline service calls or unbounded I/O faults |
 | TLC scenario certificate | Each declared applied/rejected command matches the actual TLA+ action/guard, with a terminal witness | All schedules beyond that bounded scenario |
-| Wheel/archive smoke | A detached consumer can install the package, use all four CLIs, and certify a real receipt | Hosted CI or an independently published release |
+| TLC history certificate | Exact initial model reachability, witness-order guards, full receipts and final snapshot | Completeness or authenticity of the observed history |
+| Wheel/archive smoke | A detached consumer can install the package, use all five CLIs, and certify a real receipt | Hosted CI or an independently published release |
 
 The state model is finite so each check is repeatable, its coverage denominator
 is explicit, and a regression can be replayed. Extending the system to
@@ -123,5 +124,13 @@ This bounds resources without relying on factorial permutation enumeration.
 The verifier only accepts histories of at most 12 operations. It does not
 claim to detect omitted calls, authenticate timestamps or snapshots, or
 establish that arbitrary initial snapshots are historically reachable.
+With `--tlc-jar`, an independent generated TLA+ module explores the
+original `PRNext` relation starting at `PRInit` until it can enter the
+selected serial witness from the exact initial snapshot. Each subsequent
+step checks the actual model guard and full receipt. A final invariant
+checks the supplied final snapshot; only a separate terminal sentinel
+violation confirms that the whole witness was reached. An absent witness,
+wrong guard or state, timeout, or unavailable TLC cannot produce success.
+This validates model reachability, not the provenance of a real database.
 The independent TLC state and edge checks cover the finite authority
 domain; process-exit controls separately cover lost replies.

@@ -4,6 +4,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import sys
+import subprocess
 
 from .replay import same
 from .replay_pair import GuardRejected
@@ -109,13 +110,22 @@ def verify(document):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
+    parser.add_argument("--tlc-jar", type=Path,
+                        help="independently certify the chosen witness and initial reachability")
     args = parser.parse_args()
+    proof = {"version": 1}
     try:
-        order = verify(load(args.history))
-    except (OSError, ValueError) as error:
+        document = load(args.history)
+        order = verify(document)
+        proof["serial_order"] = order
+        if args.tlc_jar is not None:
+            from .history_tlc import check
+            check(args.tlc_jar, document, order)
+            proof["tlc_certified"] = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"History rejected: {error}", file=sys.stderr)
         return 2
-    print(json.dumps({"version": 1, "serial_order": order}))
+    print(json.dumps(proof))
     return 0
 
 

@@ -72,6 +72,8 @@ Path("history.json").write_text(json.dumps(document))
 ```sh
 latchline-history history.json
 # {"version": 1, "serial_order": [0, 1, 2]}
+latchline-history history.json --tlc-jar /path/to/tla2tools.jar
+# {"version": 1, "serial_order": [0, 1, 2], "tlc_certified": true}
 ```
 
 The wrong-owner rejection is still a completed call. Tampering with its
@@ -81,6 +83,11 @@ one witness order of the supplied operations, not proof that the log is
 complete or authentic. The 12-call bound applies to each history. All
 operations must have completed; recovery of an interrupted call is
 covered separately by the process-exit tests and TLA+ restart model.
+The optional TLC certificate starts at the model's original initial state,
+searches for the supplied initial snapshot, then checks every guard,
+receipt and final snapshot along the selected order. It fails closed if
+TLC cannot reach the terminal witness. This is a model-reachability proof,
+not evidence that the actual database followed the model's prefix.
 
 ## Verification
 

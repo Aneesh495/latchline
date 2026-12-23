@@ -111,6 +111,12 @@ def exercise(wheel, jar):
         proof = json.loads(checked([history, captured], directory).stdout)
         if proof != {"version": 1, "serial_order": [1, 0]}:
             raise ValueError("installed history checker lost actual call ordering")
+        independent = json.loads(checked([history, captured, "--tlc-jar", jar], directory).stdout)
+        if independent != {**proof, "tlc_certified": True}:
+            raise ValueError("installed history checker did not independently certify the witness")
+        missing = checked([history, captured, "--tlc-jar", directory / "missing.jar"], directory, status=2)
+        if missing.stdout or "TLC did not certify" not in missing.stderr:
+            raise ValueError("installed history checker accepted unavailable TLC")
         document["operations"][0]["receipt"]["result"] = "applied"
         captured.write_text(json.dumps(document))
         invalid = checked([history, captured], directory, status=2)

@@ -1,5 +1,6 @@
 """Find a legal serial order for a bounded history of completed authority calls."""
 import argparse
+from copy import deepcopy
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -107,6 +108,51 @@ def verify(document):
     return order
 
 
+def _explain_witness(document, order):
+    """Replay an already verified witness and derive model guard diagnostics."""
+    operations = document["operations"]
+    origin = min((row["start_ns"] for row in operations), default=None)
+    current = document["initial"]
+    rows = []
+    for i in order:
+        row = operations[i]
+        state = {**current, "online": True, "interruptedPair": False}
+        action = command({**row["command"], "expect": "applied"})
+        try:
+            successor = step(state, action, MODE)
+        except GuardRejected as error:
+            result, reason, successor = "rejected", error.reason, state
+        else:
+            if violations(state, successor, MODE):
+                raise ValueError("model safety property violated")
+            result, reason = "applied", None
+        after = durable(successor)
+        if not same({"version": 1, "result": result, "state": after}, row["receipt"]):
+            raise ValueError("explanation does not reproduce verified receipt")
+        outcome = "applied-no-change" if result == "applied" and same(current, after) else result
+        rows.append({
+            "operation_index": i,
+            "start_offset_ns": row["start_ns"] - origin,
+            "end_offset_ns": row["end_ns"] - origin,
+            "must_follow": [j for j, other in enumerate(operations)
+                            if other["end_ns"] < row["start_ns"]],
+            "command": row["command"],
+            "outcome": outcome,
+            "reason": reason,
+            "before": current,
+            "after": after,
+        })
+        current = after
+    if not same(current, document["final"]):
+        raise ValueError("explanation does not reproduce verified final state")
+    return deepcopy({"serial_order": list(order), "clock_origin_ns": origin, "steps": rows})
+
+
+def explain(document):
+    """Explain one legal witness, never an unverified or presumed actual order."""
+    return _explain_witness(document, verify(document))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
@@ -117,6 +163,8 @@ def main():
                         help="replay a saved witness offline without invoking TLC")
     parser.add_argument("--trace-output", type=Path,
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
+    parser.add_argument("--explain", action="store_true",
+                        help="include guard diagnostics and snapshots for the verified witness")
     args = parser.parse_args()
     if args.trace_output is not None and args.tlc_jar is None:
         parser.error("--trace-output requires --tlc-jar")
@@ -133,6 +181,8 @@ def main():
             from .history_tlc import verify_trace
             verify_trace(load(args.trace_input), document, order)
             proof["trace_replayed"] = True
+        if args.explain:
+            proof["explanation"] = _explain_witness(document, order)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"History rejected: {error}", file=sys.stderr)
         return 2

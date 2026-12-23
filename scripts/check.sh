@@ -236,6 +236,7 @@ done
 python3 "$root/scripts/test_sqlite_store.py"
 python3 "$root/scripts/test_sqlite_contention.py"
 python3 "$root/scripts/test_history.py"
+python3 "$root/scripts/test_history_explanation.py"
 python3 "$root/scripts/test_capture.py"
 python3 "$root/scripts/test_history_tlc.py" "$jar"
 python3 "$root/scripts/test_authority_cli.py"

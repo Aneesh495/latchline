@@ -121,6 +121,27 @@ class HistoryCertificate(unittest.TestCase):
                 check(JAR, doc, (0, 1), trace_output=alias)
             self.assertEqual(output.read_bytes(), original)
 
+    def test_prefix_replay_rejects_coherent_forgery(self):
+        from latchline.history_tlc import verify_trace
+        with Authority(':memory:') as db:
+            db.execute(CLAIM)
+            start = db.execute(COMMIT)['state']
+        doc = {'version': 1, 'initial': start, 'operations': [], 'final': start}
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'proof.json'
+            check(JAR, doc, (), trace_output=output)
+            forged = json.loads(output.read_text())
+        states = forged['counterexample']['state']
+        edges = forged['counterexample']['action']
+        self.assertEqual([entry[1]['pc'] for entry in states], [-1, -1, -1, 0, 1])
+        # Alter only the intermediate prefix state, keeping its adjacent
+        # duplicated endpoints consistent. Later receipts are unchanged.
+        states[1][1]['jobs']['ingest']['epoch'] = 2
+        edges[0][2] = deepcopy(states[1])
+        edges[1][0] = deepcopy(states[1])
+        with self.assertRaisesRegex(ValueError, 'illegal model reachability prefix'):
+            verify_trace(forged, doc, ())
+
     def test_bad_order(self):
         doc = history([CLAIM, COMMIT])
         for order in ((1, 0), (0, 0), (False, 1), (0,), (0, 3)):

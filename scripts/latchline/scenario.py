@@ -83,7 +83,8 @@ def verify(document, receipt):
         raise ValueError("receipt differs from the recomputed scenario")
 
 
-def load(path):
+def loads(text):
+    """Decode strict JSON for both files and observed CLI receipts."""
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -95,8 +96,11 @@ def load(path):
     def invalid_constant(value):
         raise ValueError(f"invalid JSON constant: {value}")
 
-    return json.loads(path.read_text(encoding="utf-8"),
-                      object_pairs_hook=unique, parse_constant=invalid_constant)
+    return json.loads(text, object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+def load(path):
+    return loads(path.read_text(encoding="utf-8"))
 
 
 def example(name):

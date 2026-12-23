@@ -1,0 +1,126 @@
+"""Capture bounded completed CLI histories against a fresh disposable authority."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from .history import MAX_OPERATIONS, _fields, verify
+from .replay import same
+from .replay_pair_restart import durable, initial
+from .scenario import ACTIONS, command, load, loads
+from .sqlite_store import validate_record
+
+
+def _plan(document):
+    _fields(document, ("version", "batches"), "invalid capture plan fields")
+    if type(document["version"]) is not int or document["version"] != 1:
+        raise ValueError("unsupported capture plan version")
+    batches = document["batches"]
+    if type(batches) is not list or any(type(batch) is not list or not batch for batch in batches):
+        raise ValueError("expected an array of nonempty command batches")
+    if sum(map(len, batches)) > MAX_OPERATIONS:
+        raise ValueError(f"capture supports at most {MAX_OPERATIONS} completed calls")
+    for batch in batches:
+        for spec in batch:
+            if type(spec) is not dict or "expect" in spec:
+                raise ValueError("invalid capture command")
+            command({**spec, "expect": "applied"})
+            if spec["action"] in ("crash", "recover"):
+                raise ValueError("capture accepts completed operational commands only")
+    return batches
+
+
+def _invoke(database, args, expected=None):
+    # All clocks are sampled by this one parent process, on calls to the
+    # actual package entry point. The interval includes process startup,
+    # command execution and receipt collection, not just transaction latency.
+    start = time.monotonic_ns()
+    child = subprocess.run(
+        [sys.executable, "-m", "latchline.authority_cli", str(database), *args],
+        capture_output=True, text=True, timeout=30,
+    )
+    end = time.monotonic_ns()
+    if child.returncode not in (0, 1) or child.stderr:
+        raise ValueError(f"authority command failed: {args[0]} (exit {child.returncode})")
+    receipt = loads(child.stdout)
+    _fields(receipt, ("version", "result", "state"), "invalid observed receipt fields")
+    if type(receipt["version"]) is not int or receipt["version"] != 1:
+        raise ValueError("invalid observed receipt version")
+    result = expected if expected is not None else ("applied" if child.returncode == 0 else "rejected")
+    if receipt["result"] != result or (expected is not None and child.returncode != 0):
+        raise ValueError("authority result does not agree with exit status")
+    validate_record(receipt["state"])
+    return start, end, receipt
+
+
+def capture(plan):
+    """Execute a validated plan in a new temporary database and verify its history.
+
+    Each inner batch is launched concurrently in independent CLI processes;
+    the parent waits for every process before beginning the next batch.
+    Parallel scheduling is deliberately nondeterministic. No existing database
+    or user path is opened, and an error discards the whole experiment.
+    """
+    batches = _plan(plan)
+    with tempfile.TemporaryDirectory(prefix="latchline-capture-") as directory:
+        database = Path(directory) / "authority.db"
+        _, _, first = _invoke(database, ["init"], "initialized")
+        if not same(first["state"], durable(initial())):
+            raise ValueError("capture authority did not report the fresh initial state")
+        operations = []
+
+        def invoke(spec):
+            name = spec["action"]
+            _, fields = ACTIONS[name]
+            start, end, receipt = _invoke(database, [name, *(str(spec[field]) for field in fields)])
+            return {"start_ns": start, "end_ns": end,
+                    "command": dict(spec), "receipt": receipt}
+
+        for batch in batches:
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                # Input order is stable for readability, not a claimed serial
+                # order. Times and actual receipts determine the witness.
+                operations.extend(pool.map(invoke, batch))
+        _, _, final = _invoke(database, ["status"], "read")
+    document = {"version": 1, "initial": first["state"], "operations": operations,
+                "final": final["state"]}
+    verify(document)
+    return document
+
+
+def save(document, output):
+    """Publish only a verified complete history, atomically and without clobbering."""
+    order = verify(document)
+    output = Path(output)
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".latchline-history-") as temp:
+        temp.write((json.dumps(document, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+        temp.flush()
+        os.fsync(temp.fileno())
+        os.link(temp.name, output)
+    return order
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.output.exists() or args.output.is_symlink():
+            raise FileExistsError(f"output already exists: {args.output}")
+        history = capture(load(args.plan))
+        order = save(history, args.output)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"Capture rejected: {error}", file=sys.stderr)
+        return 2
+    print(json.dumps({"version": 1, "serial_order": order}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,6 +4,8 @@ import argparse
 import json
 from importlib.resources import files
 from pathlib import Path
+import os
+import stat
 import sys
 
 from .replay import same
@@ -100,13 +102,25 @@ def loads(text):
 
 
 def load(path):
-    return loads(path.read_text(encoding="utf-8"))
+    """Read a regular JSON file; refuse special files without waiting for a writer."""
+    path = Path(path)
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(f"JSON input must be a regular file: {path}")
+    # Nonblocking open also handles a FIFO replacing the path after stat().
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"JSON input must be a regular file: {path}")
+        with os.fdopen(fd, "r", encoding="utf-8", closefd=False) as source:
+            return loads(source.read())
+    finally:
+        os.close(fd)
 
 
 def example(name):
     if name not in EXAMPLES:
         raise ValueError("unknown built-in example")
-    document = load(files("latchline.examples").joinpath(name + ".json"))
+    document = loads(files("latchline.examples").joinpath(name + ".json").read_text(encoding="utf-8"))
     run(document)  # Never emit a broken bundled scenario.
     return document
 

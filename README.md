@@ -766,3 +766,7 @@ outage recovery. All three are exercised through pure replay, real SQLite
 transactions, installed package entry points, and actual TLA+ guard and state
 certification. The text timeline is a verified replay, not a TLC certificate;
 the certification command is separate.
+
+### JSON document inputs
+
+Scenario, capture-plan and history/trace verification commands read regular JSON files only. Named pipes, directories and other special files are rejected instead of waiting for a writer. Symlinks to regular files remain supported.

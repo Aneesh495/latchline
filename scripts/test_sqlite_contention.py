@@ -1,5 +1,4 @@
 """Concurrent process receipts must admit a legal serial history."""
-from itertools import permutations
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -8,38 +7,22 @@ import tempfile
 import time
 import unittest
 
-from latchline.replay_pair import GuardRejected
 from latchline.replay_pair_restart import durable, initial, step
 from latchline.scenario import MODE, command
 from latchline.sqlite_store import Authority
+from latchline.history import serial_order
 
 
 def serial_witness(before, commands, observations, final):
     """Match each command's receipt and final state, respecting real-time order."""
     if len(commands) != len(observations):
         raise ValueError("missing operation receipts")
-    for order in permutations(range(len(commands))):
-        position = {op: i for i, op in enumerate(order)}
-        if any(left[1] < right[0] and position[i] > position[j]
-               for i, left in enumerate(observations)
-               for j, right in enumerate(observations) if i != j):
-            continue
-        current = {**before, "online": True, "interruptedPair": False}
-        for i in order:
-            action = command({**commands[i], "expect": "applied"})
-            try:
-                current = step(current, action, MODE)
-            except GuardRejected:
-                result = "rejected"
-            else:
-                result = "applied"
-            expected = {"version": 1, "result": result, "state": durable(current)}
-            if observations[i][2] != expected:
-                break
-        else:
-            if durable(current) == final:
-                return order
-    return None
+    return serial_order({"version": 1, "initial": before, "final": final,
+                         "operations": [
+                             {"start_ns": start, "end_ns": end, "command": spec,
+                              "receipt": receipt}
+                             for spec, (start, end, receipt) in zip(commands, observations)
+                         ]})
 
 
 def worker(path, index, spec, ready, gate, receipts):

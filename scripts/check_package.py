@@ -78,9 +78,40 @@ def exercise(wheel, jar):
             directory).stdout.strip()
         if not Path(provenance).is_relative_to(environment):
             raise ValueError("CLI was not imported from the isolated installation")
-        authority, scenario, persist, certify, history = (command(name) for name in
+        authority, scenario, persist, certify, history, capture = (command(name) for name in
             ("latchline", "latchline-scenario", "latchline-persist", "latchline-certify",
-             "latchline-history"))
+             "latchline-history", "latchline-capture"))
+        # Capture actual independent subprocess calls in a throwaway database.
+        plan, output = directory / "capture-plan.json", directory / "captured-history.json"
+        plan.write_text(json.dumps({"version": 1, "batches": [
+            [{"action": "claim", "job": "index", "worker": "worker-a"},
+             {"action": "claim", "job": "index", "worker": "worker-b"}],
+            [{"action": "expire", "job": "index"}],
+            [{"action": "expire", "job": "index"}],
+        ]}))
+        capture_proof = json.loads(checked([capture, plan, output], directory).stdout)
+        captured_doc = json.loads(output.read_text())
+        if (len(captured_doc["operations"]) != 4
+                or sorted(row["receipt"]["result"] for row in captured_doc["operations"][:2])
+                    != ["applied", "rejected"]
+                or [row["receipt"]["result"] for row in captured_doc["operations"][2:]]
+                    != ["applied", "rejected"]):
+            raise ValueError("capture lost or invented an observed command result")
+        if json.loads(checked([history, output], directory).stdout) != capture_proof:
+            raise ValueError("captured history disagrees with standalone verification")
+        capture_trace = directory / "captured-trace.json"
+        live = json.loads(checked([history, output, "--tlc-jar", jar,
+                                   "--trace-output", capture_trace], directory).stdout)
+        if live != {**capture_proof, "tlc_certified": True}:
+            raise ValueError("captured history was not independently certified")
+        offline = json.loads(checked([history, output, "--trace-input", capture_trace], directory).stdout)
+        if offline != {**capture_proof, "trace_replayed": True}:
+            raise ValueError("captured history was not replayed offline")
+        before = output.read_bytes()
+        duplicate = checked([capture, plan, output], directory, status=2)
+        if duplicate.stdout or output.read_bytes() != before:
+            raise ValueError("capture replaced an existing history")
+
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)
         if db.exists():
@@ -184,7 +215,7 @@ def exercise(wheel, jar):
                 raise ValueError("inspection reported a tampered receipt")
             checked([certify, jar, example, receipt], directory, status=2)
             print(f"{name}: {certification.stdout.strip()}")
-        print("Installed operational, scenario, persistence, certification and history CLIs passed.")
+        print("Installed operational, scenario, persistence, certification, history and capture CLIs passed.")
 
 
 def main():

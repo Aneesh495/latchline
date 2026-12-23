@@ -42,32 +42,35 @@ and final durable snapshots, each command and actual receipt, and start/end
 times from the same monotonic clock. Array order is not assumed to be the
 execution order.
 
-Capture a simple history against a new SQLite file using the installed
-package in a temporary working directory:
+Capture a history against a disposable SQLite file with the installed
+`latchline-capture` command. Save this versioned plan as `plan.json`:
 
-```python
-import json
-import time
-from pathlib import Path
-from latchline.sqlite_store import Authority
-
-with Authority(Path("authority.db")) as db:
-    before = db.read()
-    operations = []
-    for spec in [
-        {"action": "claim", "job": "index", "worker": "worker-a"},
-        {"action": "commit", "job": "index", "worker": "worker-b", "token": 1},
-        {"action": "commit", "job": "index", "worker": "worker-a", "token": 1},
-    ]:
-        start = time.monotonic_ns()
-        receipt = db.execute(spec)
-        end = time.monotonic_ns()
-        operations.append({"start_ns": start, "end_ns": end,
-                           "command": spec, "receipt": receipt})
-    document = {"version": 1, "initial": before,
-                "operations": operations, "final": db.read()}
-Path("history.json").write_text(json.dumps(document))
+```json
+{
+  "version": 1,
+  "batches": [
+    [{"action": "claim", "job": "index", "worker": "worker-a"}],
+    [{"action": "commit", "job": "index", "worker": "worker-b", "token": 1}],
+    [{"action": "commit", "job": "index", "worker": "worker-a", "token": 1}]
+  ]
+}
 ```
+
+```sh
+latchline-capture plan.json history.json
+```
+
+Each batch contains one or more commands executed by independent authority
+CLI processes; batches run sequentially, but commands in a batch may
+interleave. For example, put two competing claims in the same batch to
+observe one successful and one rejected claim. A single parent clock
+records every completed call's interval, including process start and result
+collection. The captured array retains plan order; the checker derives
+a legal witness independently. The tool validates the entire plan before
+starting, creates and removes its own temporary database, and atomically
+writes the verified history without replacing an existing output. It does
+not touch an existing application database or create an audit log for it.
+An incomplete or inconsistent run produces no new history file.
 
 ```sh
 latchline-history history.json

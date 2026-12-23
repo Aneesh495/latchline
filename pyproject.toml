@@ -16,6 +16,7 @@ latchline-scenario = "latchline.scenario:main"
 latchline-persist = "latchline.sqlite_store:main"
 latchline-certify = "latchline.scenario_tlc:main"
 latchline-history = "latchline.history:main"
+latchline-capture = "latchline.capture:main"
 
 [tool.setuptools]
 package-dir = {"" = "scripts"}

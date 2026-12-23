@@ -232,6 +232,58 @@ def explain(document):
     return _explain_witness(document, verify(document))
 
 
+def _plan_binding(plan, batches):
+    return {
+        "sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
+        "batch_sizes": list(map(len, batches)),
+        "operations": sum(map(len, batches)),
+    }
+
+
+def _state_changes(left, right, path=()):
+    """Return leaf differences for two validated durable snapshots."""
+    if type(left) is dict and type(right) is dict:
+        for key in sorted(left.keys() | right.keys()):
+            # The durable schema has fixed fields; validation precedes comparison.
+            yield from _state_changes(left[key], right[key], (*path, key))
+    elif not same(left, right):
+        yield {"path": list(path), "left": left, "right": right}
+
+
+def compare(left, right, *, plan):
+    """Compare two legal captures of the same plan, not their physical schedules.
+
+    The plan positions identify calls including repeated identical commands.
+    Report the observed results and receipt states, not a purported unique
+    execution order. Each witness is checked by the Python model only.
+    """
+    batches = validate_plan(plan)
+    orders = []
+    for side, document in (("left", left), ("right", right)):
+        try:
+            orders.append(list(verify(document, plan=plan)))
+        except ValueError as error:
+            raise ValueError(f"{side} capture: {error}") from error
+    result_changes, receipt_state_changes = [], []
+    for index, (a, b) in enumerate(zip(left["operations"], right["operations"])):
+        ra, rb = a["receipt"], b["receipt"]
+        if ra["result"] != rb["result"]:
+            result_changes.append({"operation_index": index, "command": a["command"],
+                                   "left": ra["result"], "right": rb["result"]})
+        if not same(ra["state"], rb["state"]):
+            receipt_state_changes.append(index)
+    return deepcopy({
+        "version": 1,
+        "kind": "model-verified-comparison",
+        "plan_verification": _plan_binding(plan, batches),
+        "left_witness": orders[0],
+        "right_witness": orders[1],
+        "result_changes": result_changes,
+        "receipt_state_changes": receipt_state_changes,
+        "final_changes": list(_state_changes(left["final"], right["final"])),
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
@@ -243,6 +295,7 @@ def main():
     parser.add_argument("--trace-output", type=Path,
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
     parser.add_argument("--plan", type=Path, help="verify capture plan coverage and batch barriers")
+    parser.add_argument("--compare", type=Path, help="compare a second capture of the same plan")
     parser.add_argument("--explain", action="store_true",
                         help="include guard diagnostics and snapshots for the verified witness")
     parser.add_argument("--diagnose", action="store_true",
@@ -250,6 +303,9 @@ def main():
     args = parser.parse_args()
     if args.trace_output is not None and args.tlc_jar is None:
         parser.error("--trace-output requires --tlc-jar")
+    if args.compare is not None and (args.plan is None or args.explain or args.diagnose
+            or args.tlc_jar is not None or args.trace_input is not None or args.trace_output is not None):
+        parser.error("--compare requires --plan and cannot be combined with proof or diagnostic options")
     proof = {"version": 1}
     try:
         document = load(args.history)
@@ -257,6 +313,9 @@ def main():
         if args.plan is not None:
             # Explicit null is invalid; do not silently drop a requested check.
             batches = validate_plan(plan)
+        if args.compare is not None:
+            print(json.dumps(compare(document, load(args.compare), plan=plan)))
+            return 0
         order, diagnosis = _solve(document, plan, diagnostic=args.diagnose)
         if order is None:
             if diagnosis is not None:
@@ -264,11 +323,7 @@ def main():
             raise ValueError("no legal serial order for the supplied receipts")
         proof["serial_order"] = order
         if args.plan is not None:
-            proof["plan_verification"] = {
-                "sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
-                "batch_sizes": list(map(len, batches)),
-                "operations": sum(map(len, batches)),
-            }
+            proof["plan_verification"] = _plan_binding(plan, batches)
         if args.tlc_jar is not None:
             from .history_tlc import check
             check(args.tlc_jar, document, order, trace_output=args.trace_output)

@@ -199,6 +199,46 @@ def exercise(wheel, jar):
                 raise ValueError("independent jobs did not both complete")
             print(f"Capture gallery {name}: {len(rows)} completed calls, independently certified and replayed")
 
+        # Compare two actual executions of the same installed plan. A second
+        # scheduler outcome is permitted, not required.
+        first_capture = directory / "gallery-competing-claims.json"
+        second_capture = directory / "competing-repeat.json"
+        shared_plan = directory / "gallery-competing-claims-plan.json"
+        checked([capture, shared_plan, second_capture], directory)
+        first_doc, second_doc = (json.loads(p.read_bytes()) for p in (first_capture, second_capture))
+        left_proof, right_proof = (
+            json.loads(checked([history, p, "--plan", shared_plan], directory).stdout)
+            for p in (first_capture, second_capture))
+        comparison = json.loads(checked([history, first_capture, "--compare", second_capture,
+                                         "--plan", shared_plan], directory).stdout)
+        # Compare actual observed receipts independently of the chosen witness.
+        pairs = list(zip(first_doc["operations"], second_doc["operations"]))
+        expected_results = [
+            {"operation_index": i, "command": a["command"],
+             "left": a["receipt"]["result"], "right": b["receipt"]["result"]}
+            for i, (a, b) in enumerate(pairs)
+            if a["receipt"]["result"] != b["receipt"]["result"]
+        ]
+        expected_states = [i for i, (a, b) in enumerate(pairs)
+                           if a["receipt"]["state"] != b["receipt"]["state"]]
+        left_owner, right_owner = (doc["final"]["jobs"]["index"]["owner"]
+                                   for doc in (first_doc, second_doc))
+        expected_final = ([] if left_owner == right_owner else [
+            {"path": ["jobs", "index", "owner"], "left": left_owner, "right": right_owner}])
+        if comparison != {
+            "version": 1, "kind": "model-verified-comparison",
+            "plan_verification": left_proof["plan_verification"],
+            "left_witness": left_proof["serial_order"], "right_witness": right_proof["serial_order"],
+            "result_changes": expected_results, "receipt_state_changes": expected_states,
+            "final_changes": expected_final,
+        }:
+            raise ValueError("installed comparison differs from independently checked captures")
+        bad = checked([history, first_capture, "--compare", directory / "gallery-stale-worker.json",
+                       "--plan", shared_plan], directory, status=2)
+        if bad.stdout or "plan command coverage" not in bad.stderr:
+            raise ValueError("installed comparison accepted different experimental plans")
+        print("Installed repeated experiment comparison matched actual receipt and final-state differences.")
+
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)
         if db.exists():

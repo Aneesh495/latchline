@@ -88,6 +88,28 @@ operation count. The plan verifies consistency, not provenance or the
 authenticity of the recorded calls. Use the same plan when certifying a
 trace with TLC and replaying it offline.
 
+To compare two executions of an identical plan without conflating
+scheduler variation with a model violation:
+
+```sh
+latchline-capture --show-example competing-claims > race.json
+latchline-capture race.json first.json
+latchline-capture race.json second.json
+latchline-history first.json --compare second.json --plan race.json
+```
+
+Both input histories must independently admit a legal serial witness and
+match the plan, including its barriers. The comparison aligns commands by
+plan position (including duplicate commands), lists indices with changed
+receipt snapshots, and reports changed durable leaf fields in the final
+state. For competing claims, the same worker may win twice, or the owner
+and both claim results may differ. Neither outcome establishes a
+scheduler bias. Witness orders are possible serializations, not observed
+physical schedules. Clock values across captures are not compared.
+Comparison uses the Python model; it does not itself certify either
+witness with TLC. To independently certify or replay either capture, run
+the ordinary single-history command separately.
+
 All three plans are packaged into the wheel, use at most twelve completed
 calls, and are exercised through the installed capture, TLC certification
 and offline trace-replay CLIs in release verification. They use fresh

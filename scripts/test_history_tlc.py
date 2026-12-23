@@ -2,6 +2,8 @@
 from copy import deepcopy
 from pathlib import Path
 import sys
+import tempfile
+import json
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +65,61 @@ class HistoryCertificate(unittest.TestCase):
         doc['final'] = history([CLAIM])['final']
         with self.assertRaisesRegex(ValueError, 'Invariant FinalMatches is violated'):
             check(JAR, doc, ())
+
+    def test_trace_export_and_tamper_controls(self):
+        from latchline.history_tlc import verify_trace
+        with Authority(':memory:') as db:
+            start = db.execute(CLAIM)['state']
+            receipt = db.execute(COMMIT)
+            rejected = db.execute(EXPIRE)
+        doc = {'version': 1, 'initial': start, 'operations': [
+            {'start_ns': 0, 'end_ns': 1, 'command': COMMIT, 'receipt': receipt},
+            {'start_ns': 2, 'end_ns': 3, 'command': EXPIRE, 'receipt': rejected}],
+            'final': rejected['state']}
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'proof.json'
+            self.assertEqual(check(JAR, doc, (0, 1), trace_output=output), 2)
+            original = output.read_bytes()
+            trace = json.loads(original)
+            verify_trace(trace, doc, (0, 1))
+            states = trace['counterexample']['state']
+            self.assertGreater(len(states), 5)
+            for mutate in (
+                lambda t: t['counterexample']['state'][1][1].update(lastJob='no-job'),
+                lambda t: t['counterexample']['action'][0][1].update(name='fake'),
+                lambda t: t['counterexample']['state'][-1][1].update(pc=2),
+                lambda t: t['counterexample']['state'].pop(1),
+                lambda t: t['counterexample']['state'][0][1].update(pc=False),
+            ):
+                bad = deepcopy(trace)
+                mutate(bad)
+                with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                    verify_trace(bad, doc, (0, 1))
+            # A coherently edited trace cannot bypass the model prefix check,
+            # even if both copies of each state agree.
+            forged = deepcopy(trace)
+            st = forged['counterexample']['state']
+            edges = forged['counterexample']['action']
+            st[1][1]['jobs']['ingest']['epoch'] = 2
+            edges[0][2] = deepcopy(st[1])
+            edges[1][0] = deepcopy(st[1])
+            with self.assertRaisesRegex(ValueError, 'illegal model reachability prefix'):
+                verify_trace(forged, doc, (0, 1))
+            missing = output.with_name('invalid.json')
+            bad_doc = deepcopy(doc)
+            bad_doc['operations'][1]['receipt']['result'] = 'applied'
+            with self.assertRaisesRegex(ValueError, 'GuardMatches'):
+                check(JAR, bad_doc, (0, 1), trace_output=missing)
+            self.assertFalse(missing.exists())
+            # No replacement of existing proof, including symlinks.
+            with self.assertRaises(FileExistsError):
+                check(JAR, doc, (0, 1), trace_output=output)
+            self.assertEqual(output.read_bytes(), original)
+            alias = output.with_name('alias.json')
+            alias.symlink_to(output)
+            with self.assertRaises(FileExistsError):
+                check(JAR, doc, (0, 1), trace_output=alias)
+            self.assertEqual(output.read_bytes(), original)
 
     def test_bad_order(self):
         doc = history([CLAIM, COMMIT])

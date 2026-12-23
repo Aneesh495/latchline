@@ -34,6 +34,10 @@ def inspect(wheel):
                 for path in (ROOT / "scripts/latchline/examples").glob("*.json")}
     if len(examples) != 3:
         raise ValueError("expected all three authored scenario examples")
+    capture_examples = {f"latchline/capture_examples/{path.name}": path.read_bytes()
+                        for path in (ROOT / "scripts/latchline/capture_examples").glob("*.json")}
+    if len(capture_examples) != 3:
+        raise ValueError("expected all three authored capture plans")
     with ZipFile(wheel) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:
@@ -49,6 +53,11 @@ def inspect(wheel):
         if actual_examples != set(examples) or any(
                 archive.read(name) != expected_bytes for name, expected_bytes in examples.items()):
             raise ValueError("wheel example payload differs from source")
+        actual_capture = {name for name in names if name.startswith("latchline/capture_examples/")
+                          and name != "latchline/capture_examples/__init__.py"}
+        if actual_capture != set(capture_examples) or any(
+                archive.read(name) != payload for name, payload in capture_examples.items()):
+            raise ValueError("wheel capture plan payload differs from source")
         if any(name.endswith(".jar") or "/test_" in name for name in names):
             raise ValueError("wheel contains an unexpected jar or test module")
         metadata = {name.split("/", 1)[0] for name in names
@@ -58,7 +67,7 @@ def inspect(wheel):
         if any(not name.startswith(("latchline/", next(iter(metadata)) + "/"))
                for name in names):
             raise ValueError("wheel contains unnamespaced files")
-    return len(expected), len(examples)
+    return len(expected), len(examples), len(capture_examples)
 
 
 def exercise(wheel, jar):
@@ -129,6 +138,42 @@ def exercise(wheel, jar):
         duplicate = checked([capture, plan, output], directory, status=2)
         if duplicate.stdout or output.read_bytes() != before:
             raise ValueError("capture replaced an existing history")
+
+        # Test every discoverable gallery entry from the installed wheel.
+        gallery = json.loads(checked([capture, "--list-examples"], directory).stdout)
+        names = ("competing-claims", "independent-jobs", "stale-worker")
+        if tuple(gallery) != names:
+            raise ValueError("installed capture gallery does not match source")
+        for name in names:
+            captured_path = directory / f"gallery-{name}.json"
+            path = directory / f"gallery-{name}-trace.json"
+            reported = json.loads(checked([capture, "--example", name, captured_path], directory).stdout)
+            doc = json.loads(captured_path.read_bytes())
+            packaged_plan = json.loads((ROOT / f"scripts/latchline/capture_examples/{name}.json").read_bytes())
+            if [r["command"] for r in doc["operations"]] != [
+                    command for batch in packaged_plan["batches"] for command in batch]:
+                raise ValueError("installed experiment did not execute the packaged plan")
+            certified = json.loads(checked([history, captured_path, "--tlc-jar", jar,
+                                             "--trace-output", path, "--explain"], directory).stdout)
+            offline = json.loads(checked([history, captured_path, "--trace-input", path,
+                                           "--explain"], directory).stdout)
+            rows = certified["explanation"]["steps"]
+            if (not certified.get("tlc_certified") or not offline.get("trace_replayed")
+                    or certified["serial_order"] != reported["serial_order"]
+                    or certified["explanation"] != offline["explanation"]):
+                raise ValueError("gallery history failed cross-verification")
+            if name == "competing-claims":
+                if [r["reason"] for r in rows] != [None, "phase"]:
+                    raise ValueError("competing claims allowed more than one winner")
+            elif name == "stale-worker":
+                if ([r["reason"] for r in rows] != [None, None, None, "owner", "token", None, None, None]
+                        or rows[-1]["outcome"] != "applied-no-change"
+                        or not doc["final"]["jobs"]["ingest"]["acked"]):
+                    raise ValueError("stale worker violated fencing or idempotent acknowledgement")
+            elif (len(rows) != 6 or any(r["outcome"] != "applied" for r in rows)
+                  or not all(j["acked"] for j in doc["final"]["jobs"].values())):
+                raise ValueError("independent jobs did not both complete")
+            print(f"Capture gallery {name}: {len(rows)} completed calls, independently certified and replayed")
 
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)
@@ -250,12 +295,12 @@ def main():
     args = parser.parse_args()
     try:
         wheel, jar = args.wheel.resolve(), args.jar.resolve()
-        count, example_count = inspect(wheel)
+        count, example_count, capture_count = inspect(wheel)
         exercise(wheel, jar)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Package rejected: {error}", file=sys.stderr)
         return 2
-    print(f"Verified {count} byte-identical TLA+ model/config files and {example_count} examples.")
+    print(f"Verified {count} byte-identical TLA+ model/config files and {example_count} scenarios, {capture_count} capture plans.")
     return 0
 
 

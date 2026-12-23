@@ -60,6 +60,25 @@ Capture a history against a disposable SQLite file with the installed
 latchline-capture plan.json history.json
 ```
 
+The installed experiment gallery also runs without authoring a plan:
+
+```sh
+latchline-capture --list-examples
+latchline-capture --example stale-worker stale-history.json
+latchline-history stale-history.json --explain
+```
+
+| Experiment | What to inspect in the verified witness |
+| --- | --- |
+| `competing-claims` | Exactly one worker claims the job; the other is rejected by phase. The winner is not fixed. |
+| `independent-jobs` | Both workers claim, commit and acknowledge distinct jobs. Interleavings may differ. |
+| `stale-worker` | An expired owner and obsolete epoch each fail; the new owner commits and repeated acknowledgement changes nothing. |
+
+All three plans are packaged into the wheel, use at most twelve completed
+calls, and are exercised through the installed capture, TLC certification
+and offline trace-replay CLIs in release verification. They use fresh
+temporary databases and never replace an existing output.
+
 Each batch contains one or more commands executed by independent authority
 CLI processes; batches run sequentially, but commands in a batch may
 interleave. For example, put two competing claims in the same batch to

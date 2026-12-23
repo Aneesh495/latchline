@@ -135,8 +135,20 @@ per-operation applied/rejected counts and zero-based capture indices. Up to
 1,000 captures are accepted; an identical full capture document, including a
 copy or alias, is refused rather than counted twice. These are descriptive
 counts of supplied captures, not estimates of scheduler probabilities or proof
-of independent runs. Cohort mode does not independently invoke TLC; certify
-each capture separately if that guarantee is needed.
+of independent runs. Cohort mode does not independently invoke TLC. To
+replay one previously certified witness for each capture, supply the traces
+in the same order as the capture files:
+
+```sh
+latchline-history third.json --plan race.json --tlc-jar "$TLC_JAR" --trace-output third-trace.json
+latchline-history first.json --cohort second.json third.json --plan race.json --cohort-traces first-trace.json second-trace.json third-trace.json
+```
+
+A `trace-replayed-cohort` report is emitted only after every witness replays.
+Missing, reused (including hard links), or incompatible trace files reject
+the entire cohort. Valid traces for equivalent outcomes may have identical
+content; offline replay does not establish provenance or freshness and does
+not run TLC again.
 
 All three plans are packaged into the wheel, use at most twelve completed
 calls, and are exercised through the installed capture, TLC certification

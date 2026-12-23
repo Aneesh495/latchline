@@ -51,6 +51,57 @@ class HistoryCertificate(unittest.TestCase):
             self.assertEqual(rejected.returncode, 2)
             self.assertFalse(rejected.stdout)
 
+    def test_cohort_replays_every_saved_trace_offline(self):
+        from test_history_compare import competing, PLAN
+        from test_history_cohort import shifted
+        from latchline.history import summarize
+        import os
+        left, right = competing()
+        documents = [left, right, shifted(left, 1000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            captures = [root / f"capture-{i}.json" for i in range(3)]
+            traces = [root / f"trace-{i}.json" for i in range(3)]
+            plan = root / "plan.json"
+            plan.write_text(json.dumps(PLAN))
+            for capture, doc, trace in zip(captures, documents, traces):
+                capture.write_text(json.dumps(doc))
+                check(JAR, doc, verify(doc, plan=PLAN), trace_output=trace)
+            cmd = [sys.executable, "-m", "latchline.history", str(captures[0]),
+                   "--cohort", *map(str, captures[1:]), "--plan", str(plan)]
+            env = {**os.environ, "PATH": str(root), "PYTHONPATH": str(Path(__file__).resolve().parent)}
+            def run(*args):
+                return subprocess.run(cmd + list(map(str, args)), cwd=root, env=env,
+                                      capture_output=True, text=True, timeout=20)
+            valid = run("--cohort-traces", *traces)
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            self.assertEqual(json.loads(valid.stdout), {**summarize(documents, plan=PLAN),
+                                                        "kind": "trace-replayed-cohort"})
+            alias = root / "alias.json"
+            alias.hardlink_to(traces[0])
+            for supplied in (traces[:2], [traces[1], traces[0], traces[2]],
+                             [traces[0], traces[1], alias],
+                             [traces[0], traces[1], root / "missing"]):
+                rejected = run("--cohort-traces", *supplied)
+                self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                self.assertFalse(rejected.stdout)
+            invalid_mode = subprocess.run([sys.executable, "-m", "latchline.history",
+                                           str(captures[0]), "--plan", str(plan),
+                                           "--cohort-traces", str(traces[0])],
+                                          cwd=root, env=env, capture_output=True,
+                                          text=True, timeout=20)
+            self.assertEqual(invalid_mode.returncode, 2)
+            self.assertFalse(invalid_mode.stdout)
+            # A valid JSON trace from another outcome cannot certify this row.
+            traces[2].write_bytes(traces[1].read_bytes())
+            rejected = run("--cohort-traces", *traces)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertFalse(rejected.stdout)
+            traces[2].write_text("null")
+            rejected = run("--cohort-traces", *traces)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertFalse(rejected.stdout)
+
     def test_actual_overlapping_and_rejected_calls(self):
         doc = history([CLAIM, COMMIT, EXPIRE], [(1, 4), (2, 3), (5, 6)])
         doc['operations'].reverse()

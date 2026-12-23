@@ -284,7 +284,20 @@ def exercise(wheel, jar):
                        "--plan", shared_plan], directory, status=2)
         if bad.stdout or "duplicate capture" not in bad.stderr:
             raise ValueError("installed cohort accepted duplicate capture")
-        print("Installed cohort grouped three actual captures and rejected duplicate input.")
+        third_trace = directory / "competing-third-trace.json"
+        checked([history, third_capture, "--plan", shared_plan, "--tlc-jar", jar,
+                 "--trace-output", third_trace], directory)
+        replayed = json.loads(checked([history, first_capture, "--cohort", second_capture, third_capture,
+                                       "--plan", shared_plan, "--cohort-traces",
+                                       left_trace, right_trace, third_trace], directory).stdout)
+        if replayed != {**cohort, "kind": "trace-replayed-cohort"}:
+            raise ValueError("installed cohort trace replay differs from observed receipts")
+        for traces in ([left_trace, right_trace], [left_trace, right_trace, left_trace]):
+            rejected = checked([history, first_capture, "--cohort", second_capture, third_capture,
+                                "--plan", shared_plan, "--cohort-traces", *traces], directory, status=2)
+            if rejected.stdout:
+                raise ValueError("installed cohort emitted a partial proof")
+        print("Installed cohort grouped three actual captures, replayed all three witnesses and rejected duplicate input.")
 
 
         db = directory / "fresh #?.db"

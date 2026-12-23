@@ -289,27 +289,43 @@ def _canonical(document):
     return json.dumps(document, sort_keys=True, separators=(",", ":"))
 
 
-def summarize(documents, *, plan):
+def summarize(documents, *, plan, trace_paths=None):
     """Group verified capture outcomes, ignoring clock samples and witness choice.
 
     Counts describe supplied distinct captures, not independent random trials.
     Identical full documents are rejected to prevent obvious accidental reuse.
+    Optional trace paths must supply one separately stored witness per capture;
+    replay checks model compatibility, not file provenance.
     """
     batches = validate_plan(plan)
     if not 2 <= len(documents) <= 1000:
         raise ValueError("cohort requires between 2 and 1000 captures")
-    seen, groups = set(), {}
+    if trace_paths is not None and len(trace_paths) != len(documents):
+        raise ValueError("cohort requires one trace per capture")
+    seen, seen_traces, groups = set(), set(), {}
     results = [{"operation_index": i, "applied": 0, "rejected": 0}
                for i in range(sum(map(len, batches)))]
     for i, document in enumerate(documents):
         try:
-            verify(document, plan=plan)
+            order = verify(document, plan=plan)
         except ValueError as error:
             raise ValueError(f"capture {i}: {error}") from error
         identity = _canonical(document)
         if identity in seen:
             raise ValueError(f"capture {i}: duplicate capture document")
         seen.add(identity)
+        if trace_paths is not None:
+            from .history_tlc import verify_trace
+            try:
+                path = Path(trace_paths[i])
+                stat = path.stat()
+                identity = (stat.st_dev, stat.st_ino)
+                if identity in seen_traces:
+                    raise ValueError("cohort requires separate trace files")
+                seen_traces.add(identity)
+                verify_trace(load(path), document, order)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"capture {i} trace: {error}") from error
         receipts = [row["receipt"] for row in document["operations"]]
         for index, receipt in enumerate(receipts):
             results[index][receipt["result"]] += 1
@@ -320,7 +336,7 @@ def summarize(documents, *, plan):
         group["count"] += 1
     return deepcopy({
         "version": 1,
-        "kind": "model-verified-cohort",
+        "kind": "trace-replayed-cohort" if trace_paths is not None else "model-verified-cohort",
         "plan_verification": _plan_binding(plan, batches),
         "capture_count": len(documents),
         "operation_results": results,
@@ -344,6 +360,8 @@ def main():
     comparison.add_argument("--cohort", type=Path, nargs="+", help="summarize two or more captures of the same plan")
     parser.add_argument("--compare-traces", nargs=2, type=Path, metavar=("LEFT_TRACE", "RIGHT_TRACE"),
                         help="replay separate saved witness traces for both compared captures")
+    parser.add_argument("--cohort-traces", nargs="+", type=Path, metavar="TRACE",
+                        help="replay one separate saved witness per cohort capture, in capture order")
     parser.add_argument("--explain", action="store_true",
                         help="include guard diagnostics and snapshots for the verified witness")
     parser.add_argument("--diagnose", action="store_true",
@@ -353,6 +371,8 @@ def main():
         parser.error("--trace-output requires --tlc-jar")
     if args.compare_traces is not None and args.compare is None:
         parser.error("--compare-traces requires --compare")
+    if args.cohort_traces is not None and args.cohort is None:
+        parser.error("--cohort-traces requires --cohort")
     if (args.compare is not None or args.cohort is not None) and (args.plan is None or args.explain or args.diagnose
             or args.tlc_jar is not None or args.trace_input is not None or args.trace_output is not None):
         parser.error("--compare/--cohort require --plan and cannot be combined with proof or diagnostic options")
@@ -366,7 +386,8 @@ def main():
         if args.cohort is not None:
             if len(args.cohort) >= 1000:
                 raise ValueError("cohort requires between 2 and 1000 captures")
-            print(json.dumps(summarize([document, *(load(path) for path in args.cohort)], plan=plan)))
+            print(json.dumps(summarize([document, *(load(path) for path in args.cohort)],
+                                       plan=plan, trace_paths=args.cohort_traces)))
             return 0
         if args.compare is not None:
             right = load(args.compare)

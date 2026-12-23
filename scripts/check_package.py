@@ -264,6 +264,21 @@ def exercise(wheel, jar):
         invalid = checked([history, captured], directory, status=2)
         if invalid.stdout or "no legal serial order" not in invalid.stderr:
             raise ValueError("installed history checker accepted a forged receipt")
+        bad_trace_path = directory / "rejected-diagnosis-trace.json"
+        rejected_history = checked([history, captured, "--diagnose", "--tlc-jar", jar,
+                                    "--trace-output", bad_trace_path], directory, status=2)
+        diagnosis = json.loads(rejected_history.stdout)
+        remaining, = diagnosis["remaining"]
+        if (diagnosis["kind"] != "no-legal-serial-order"
+                or diagnosis["longest_matching_prefix"] != [1]
+                or remaining["operation_index"] != 0 or remaining["blocked_by"]
+                or remaining["expected_receipt"]["result"] != "rejected"
+                or remaining["observed_receipt"]["result"] != "applied"
+                or remaining["guard_reason"] != "owner"
+                or "serial_order" in diagnosis or "tlc_certified" in diagnosis
+                or bad_trace_path.exists()):
+            raise ValueError("installed rejection diagnosis masked an impossible receipt")
+        print("Installed rejected-history diagnosis preserved failure status and withheld proof.")
         snapshot = db.read_bytes()
         report = json.loads(checked([authority, db, "explain"], directory).stdout)
         outcomes = {(entry["command"]["action"], entry["command"]["job"],

@@ -78,14 +78,20 @@ def _plan_predecessors(document, plan):
     return predecessors
 
 
-def serial_order(document, *, plan=None):
-    """Return a tuple of operation indices, or None for an impossible history.
+def _expected_receipt(record, action):
+    state = {**record, "online": True, "interruptedPair": False}
+    try:
+        successor = step(state, action, MODE)
+    except GuardRejected as error:
+        successor, result, reason = state, "rejected", error.reason
+    else:
+        if violations(state, successor, MODE):
+            raise ValueError("model safety property violated")
+        result, reason = "applied", None
+    return {"version": 1, "result": result, "state": durable(successor)}, reason
 
-    Intervals must use a shared monotonic clock. Equal boundaries allow
-    either order unless a supplied capture plan establishes a barrier.
-    Only completed calls are represented. Snapshot validity
-    is checked, but independent TLC reachability is a separate proof.
-    """
+
+def _solve(document, plan, *, diagnostic=False):
     actions = _validate(document)
     operations = document["operations"]
     count = len(operations)
@@ -96,35 +102,82 @@ def serial_order(document, *, plan=None):
         predecessors = [a | b for a, b in zip(predecessors, _plan_predecessors(document, plan))]
     full = (1 << count) - 1
 
+    def record_after(last):
+        return document["initial"] if last == -1 else operations[last]["receipt"]["state"]
+
     @lru_cache(maxsize=None)
     def search(mask, last):
-        # Every accepted operation includes the exact resulting snapshot,
-        # so the last receipt determines the state for this search node.
-        record = document["initial"] if last == -1 else operations[last]["receipt"]["state"]
+        # Every matching operation includes its exact resulting snapshot.
+        # A node is defined by completed operations and its last receipt,
+        # so every prefix reaching that node has the same possible suffixes.
+        record = record_after(last)
         if mask == full:
-            return () if same(record, document["final"]) else None
-        state = {**record, "online": True, "interruptedPair": False}
+            return same(record, document["final"]), ()
+        longest = ()
         for i in range(count):
             bit = 1 << i
             if mask & bit or predecessors[i] & ~mask:
                 continue
-            try:
-                successor = step(state, actions[i], MODE)
-            except GuardRejected:
-                successor, result = state, "rejected"
-            else:
-                if violations(state, successor, MODE):
-                    raise ValueError("model safety property violated")
-                result = "applied"
-            expected = {"version": 1, "result": result, "state": durable(successor)}
+            expected, _ = _expected_receipt(record, actions[i])
             if not same(expected, operations[i]["receipt"]):
                 continue
-            tail = search(mask | bit, i)
-            if tail is not None:
-                return (i, *tail)
-        return None
+            success, tail = search(mask | bit, i)
+            candidate = (i, *tail)
+            if success:
+                return True, candidate
+            if len(candidate) > len(longest):
+                longest = candidate
+        return False, longest
 
-    return search(0, -1)
+    success, prefix = search(0, -1)
+    if success:
+        return prefix, None
+    if not diagnostic:
+        return None, None
+
+    # The search has exhausted all reachable memoized nodes on failure.
+    # This one longest prefix is an explanatory witness, not a proof that
+    # every other prefix has the same blockers or receipt mismatches.
+    mask = sum(1 << i for i in prefix)
+    record = record_after(prefix[-1] if prefix else -1)
+    remaining = []
+    for i, row in enumerate(operations):
+        if mask & (1 << i):
+            continue
+        blocked_by = [j for j in range(count) if predecessors[i] & ~mask & (1 << j)]
+        entry = {"operation_index": i, "blocked_by": blocked_by}
+        if not blocked_by:
+            expected, reason = _expected_receipt(record, actions[i])
+            entry.update(expected_receipt=expected, observed_receipt=row["receipt"],
+                         guard_reason=reason)
+        remaining.append(entry)
+    return None, deepcopy({
+        "version": 1,
+        "kind": "no-legal-serial-order",
+        "operation_count": count,
+        "longest_matching_prefix": list(prefix),
+        "explored_nodes": search.cache_info().currsize,
+        "prefix_state": record,
+        "observed_final": document["final"],
+        "final_matches": same(record, document["final"]),
+        "remaining": remaining,
+    })
+
+
+def serial_order(document, *, plan=None):
+    """Return a tuple of operation indices, or None for an impossible history.
+
+    Intervals must use a shared monotonic clock. Equal boundaries allow
+    either order unless a supplied capture plan establishes a barrier.
+    Only completed calls are represented. Snapshot validity
+    is checked, but independent TLC reachability is a separate proof.
+    """
+    return _solve(document, plan)[0]
+
+
+def diagnose(document, *, plan=None):
+    """Return one longest receipt-matching prefix on failure, otherwise None."""
+    return _solve(document, plan, diagnostic=True)[1]
 
 
 def verify(document, *, plan=None):
@@ -192,6 +245,8 @@ def main():
     parser.add_argument("--plan", type=Path, help="verify capture plan coverage and batch barriers")
     parser.add_argument("--explain", action="store_true",
                         help="include guard diagnostics and snapshots for the verified witness")
+    parser.add_argument("--diagnose", action="store_true",
+                        help="on serial-search rejection, emit a longest matching prefix and blockers")
     args = parser.parse_args()
     if args.trace_output is not None and args.tlc_jar is None:
         parser.error("--trace-output requires --tlc-jar")
@@ -202,7 +257,11 @@ def main():
         if args.plan is not None:
             # Explicit null is invalid; do not silently drop a requested check.
             batches = validate_plan(plan)
-        order = verify(document, plan=plan)
+        order, diagnosis = _solve(document, plan, diagnostic=args.diagnose)
+        if order is None:
+            if diagnosis is not None:
+                print(json.dumps(diagnosis))
+            raise ValueError("no legal serial order for the supplied receipts")
         proof["serial_order"] = order
         if args.plan is not None:
             proof["plan_verification"] = {

@@ -171,6 +171,30 @@ from the original processes. If verification or optional trace replay
 fails, no explanation is emitted. An empty history has a null clock origin
 and no rows.
 
+For a schema-valid history with no legal serial order, inspect the failed
+search separately:
+
+```sh
+latchline-history history.json --diagnose
+```
+
+A rejected history still exits with status 2. The optional diagnostic JSON
+contains `kind: no-legal-serial-order`, the longest receipt-matching prefix
+found across all reachable memoized nodes, the count of searched nodes, the
+snapshot after that prefix, and the reported final snapshot. For each
+remaining call it lists unexecuted real-time or supplied plan predecessors;
+otherwise it compares the expected receipt (with model guard reason) to
+the observed one. A complete prefix with `final_matches: false` isolates
+a final snapshot discrepancy. A partial prefix can itself match the final
+snapshot but still leave impossible observations. Ties select the first
+longest prefix in input-index traversal order. This is one illustrative
+dead end, not a claim that every failed prefix has those same blockers.
+The bounded search does not establish independent initial reachability,
+history authenticity, or a TLC proof on rejection. Malformed input and
+invalid plan coverage still produce no diagnostic JSON, and a rejected
+history cannot write a TLC trace. A successful history keeps the usual
+proof format even with `--diagnose`.
+
 ## Verification
 
 Run the safety checks, fault controls and reachability witnesses

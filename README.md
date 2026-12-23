@@ -89,6 +89,14 @@ receipt and final snapshot along the selected order. It fails closed if
 TLC cannot reach the terminal witness. This is a model-reachability proof,
 not evidence that the actual database followed the model's prefix.
 
+To inspect the actual TLC search path, add
+`--trace-output history-proof.json` to the TLC invocation. The JSON contains
+the model's initial state, any reachability prefix, the chosen serial
+history and the final sentinel. Latchline replays every exported transition
+against the independent reference model before saving it. The destination
+must not already exist; failures never replace a previous proof. The trace
+is not an attestation of operational log authenticity.
+
 ## Verification
 
 Run the safety checks, fault controls and reachability witnesses

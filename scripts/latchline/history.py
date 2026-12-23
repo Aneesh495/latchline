@@ -112,7 +112,11 @@ def main():
     parser.add_argument("history", type=Path)
     parser.add_argument("--tlc-jar", type=Path,
                         help="independently certify the chosen witness and initial reachability")
+    parser.add_argument("--trace-output", type=Path,
+                        help="save the independently replayed TLC witness (requires --tlc-jar)")
     args = parser.parse_args()
+    if args.trace_output is not None and args.tlc_jar is None:
+        parser.error("--trace-output requires --tlc-jar")
     proof = {"version": 1}
     try:
         document = load(args.history)
@@ -120,7 +124,7 @@ def main():
         proof["serial_order"] = order
         if args.tlc_jar is not None:
             from .history_tlc import check
-            check(args.tlc_jar, document, order)
+            check(args.tlc_jar, document, order, trace_output=args.trace_output)
             proof["tlc_certified"] = True
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"History rejected: {error}", file=sys.stderr)

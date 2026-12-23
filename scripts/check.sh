@@ -234,6 +234,7 @@ done
 
 # Replay the same schedule through actual transactions and reopen the database.
 python3 "$root/scripts/test_sqlite_store.py"
+python3 "$root/scripts/test_sqlite_contention.py"
 python3 "$root/scripts/test_authority_cli.py"
 python3 "$root/scripts/test_guard_catalogue.py"
 python3 "$root/scripts/sqlite_store.py" "$root/examples/recovered-pair.json" "$tmp/authority.db" >"$tmp/persisted.json"

@@ -400,6 +400,13 @@ uses exclusive creation; if initialization fails, inspect the remaining file
 rather than automatically replacing it. The CLI remains limited to the fixed
 two jobs, two workers and two attempt tokens of the bounded model.
 
+The contention suite starts independent processes with open SQLite connections,
+then releases them together. It checks conflicting commit, expiry, cancellation,
+reclaim and sibling acknowledgement/claim operations. Each receipt and the
+reopened durable record must match at least one serial execution of the bounded
+model, consistent with observed invocation and completion times. This checks
+the sampled histories, not all possible concurrent schedules.
+
 `explain` reads one consistent SQLite snapshot using a read-only connection
 and lists all 24 concrete service commands. Each entry contains the command,
 its outcome (`applied`, `applied-no-change`, or `rejected`), and a rejection

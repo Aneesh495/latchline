@@ -106,9 +106,20 @@ state. For competing claims, the same worker may win twice, or the owner
 and both claim results may differ. Neither outcome establishes a
 scheduler bias. Witness orders are possible serializations, not observed
 physical schedules. Clock values across captures are not compared.
-Comparison uses the Python model; it does not itself certify either
-witness with TLC. To independently certify or replay either capture, run
-the ordinary single-history command separately.
+The default comparison uses the Python model only. To compare with two
+separately saved TLC witnesses, certify each capture first and replay both
+traces offline:
+
+```sh
+latchline-history first.json --plan race.json --tlc-jar "$TLC_JAR" --trace-output first-trace.json
+latchline-history second.json --plan race.json --tlc-jar "$TLC_JAR" --trace-output second-trace.json
+latchline-history first.json --compare second.json --plan race.json --compare-traces first-trace.json second-trace.json
+```
+
+The resulting `trace-replayed-comparison` means both supplied witnesses
+matched their respective captures under the offline replay checks. It is
+not a new TLC execution or proof of the provenance of either file; two
+valid traces may contain identical states when the outcomes agree.
 
 All three plans are packaged into the wheel, use at most twelve completed
 calls, and are exercised through the installed capture, TLC certification

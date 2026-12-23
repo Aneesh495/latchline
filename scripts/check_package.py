@@ -237,7 +237,23 @@ def exercise(wheel, jar):
                        "--plan", shared_plan], directory, status=2)
         if bad.stdout or "plan command coverage" not in bad.stderr:
             raise ValueError("installed comparison accepted different experimental plans")
-        print("Installed repeated experiment comparison matched actual receipt and final-state differences.")
+        left_trace = directory / "gallery-competing-claims-trace.json"
+        right_trace = directory / "competing-repeat-trace.json"
+        checked([history, second_capture, "--plan", shared_plan, "--tlc-jar", jar,
+                 "--trace-output", right_trace], directory)
+        replayed = json.loads(checked([history, first_capture, "--compare", second_capture,
+                                       "--plan", shared_plan, "--compare-traces",
+                                       left_trace, right_trace], directory).stdout)
+        if replayed != {**comparison, "kind": "trace-replayed-comparison"}:
+            raise ValueError("installed paired trace replay differs from comparison")
+        # Even if the two captures happened to have identical outcomes, a
+        # single file passed twice must not count as two supplied traces.
+        bad = checked([history, first_capture, "--compare", second_capture,
+                       "--plan", shared_plan, "--compare-traces", left_trace,
+                       left_trace], directory, status=2)
+        if bad.stdout or "separate trace files" not in bad.stderr:
+            raise ValueError("installed comparison accepted reuse of the same trace file")
+        print("Installed repeated experiment comparison matched actual receipts and replayed both saved traces.")
 
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)

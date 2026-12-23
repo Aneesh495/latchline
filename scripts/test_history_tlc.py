@@ -17,6 +17,40 @@ JAR = Path(sys.argv.pop(1)).resolve()
 
 
 class HistoryCertificate(unittest.TestCase):
+    def test_comparison_replays_both_saved_traces_offline(self):
+        from test_history_compare import competing, PLAN
+        left, right = competing()
+        with tempfile.TemporaryDirectory() as tmp:
+            import os
+            root = Path(tmp)
+            paths = [root / name for name in ("left.json", "right.json", "plan.json",
+                                               "left-trace.json", "right-trace.json")]
+            for path, doc in zip(paths, (left, right, PLAN)):
+                path.write_text(json.dumps(doc))
+            for doc, output in zip((left, right), paths[3:]):
+                check(JAR, doc, verify(doc, plan=PLAN), trace_output=output)
+            cmd = [sys.executable, "-m", "latchline.history", str(paths[0]),
+                   "--compare", str(paths[1]), "--plan", str(paths[2])]
+            env = {**os.environ, "PATH": str(root), "PYTHONPATH": str(Path(__file__).resolve().parent)}
+            def run(*args):
+                return subprocess.run(cmd + list(map(str, args)), cwd=root, env=env,
+                                      capture_output=True, text=True, timeout=20)
+            proof = run("--compare-traces", *paths[3:])
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+            result = json.loads(proof.stdout)
+            self.assertEqual(result["kind"], "trace-replayed-comparison")
+            self.assertEqual(result["left_witness"], [0, 1])
+            self.assertEqual(result["right_witness"], [1, 0])
+            self.assertNotIn("tlc_certified", result)
+            for pair in (paths[3:][::-1], [paths[3], paths[3]], [paths[3], root / "missing"]):
+                rejected = run("--compare-traces", *pair)
+                self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                self.assertFalse(rejected.stdout)
+            paths[4].write_text("null")
+            rejected = run("--compare-traces", *paths[3:])
+            self.assertEqual(rejected.returncode, 2)
+            self.assertFalse(rejected.stdout)
+
     def test_actual_overlapping_and_rejected_calls(self):
         doc = history([CLAIM, COMMIT, EXPIRE], [(1, 4), (2, 3), (5, 6)])
         doc['operations'].reverse()

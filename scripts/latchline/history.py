@@ -296,6 +296,8 @@ def main():
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
     parser.add_argument("--plan", type=Path, help="verify capture plan coverage and batch barriers")
     parser.add_argument("--compare", type=Path, help="compare a second capture of the same plan")
+    parser.add_argument("--compare-traces", nargs=2, type=Path, metavar=("LEFT_TRACE", "RIGHT_TRACE"),
+                        help="replay separate saved witness traces for both compared captures")
     parser.add_argument("--explain", action="store_true",
                         help="include guard diagnostics and snapshots for the verified witness")
     parser.add_argument("--diagnose", action="store_true",
@@ -303,6 +305,8 @@ def main():
     args = parser.parse_args()
     if args.trace_output is not None and args.tlc_jar is None:
         parser.error("--trace-output requires --tlc-jar")
+    if args.compare_traces is not None and args.compare is None:
+        parser.error("--compare-traces requires --compare")
     if args.compare is not None and (args.plan is None or args.explain or args.diagnose
             or args.tlc_jar is not None or args.trace_input is not None or args.trace_output is not None):
         parser.error("--compare requires --plan and cannot be combined with proof or diagnostic options")
@@ -314,7 +318,21 @@ def main():
             # Explicit null is invalid; do not silently drop a requested check.
             batches = validate_plan(plan)
         if args.compare is not None:
-            print(json.dumps(compare(document, load(args.compare), plan=plan)))
+            right = load(args.compare)
+            result = compare(document, right, plan=plan)
+            if args.compare_traces is not None:
+                from .history_tlc import verify_trace
+                left_trace, right_trace = args.compare_traces
+                if left_trace.samefile(right_trace):
+                    raise ValueError("comparison requires two separate trace files")
+                for side, path, capture in (("left", left_trace, document),
+                                            ("right", right_trace, right)):
+                    try:
+                        verify_trace(load(path), capture, result[side + "_witness"])
+                    except (OSError, ValueError) as error:
+                        raise ValueError(f"{side} trace: {error}") from error
+                result["kind"] = "trace-replayed-comparison"
+            print(json.dumps(result))
             return 0
         order, diagnosis = _solve(document, plan, diagnostic=args.diagnose)
         if order is None:

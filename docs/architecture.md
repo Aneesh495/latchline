@@ -95,3 +95,33 @@ The state model is finite so each check is repeatable, its coverage denominator
 is explicit, and a regression can be replayed. Extending the system to
 arbitrary jobs, wall-clock leases, multiple processes or durable external
 effects requires new model obligations and tests, not just larger limits.
+
+## Operational history verification
+
+The SQLite boundary serializes writes, but concurrent callers can receive
+responses in a different order from the database's serialization order.
+The history verifier checks a completed observation against the same
+bounded restart transition relation used by the authority.
+
+Each operation contributes a closed interval on one monotonic clock, a
+strict operational command, and the complete versioned receipt. A call
+whose response precedes another call's invocation must precede it in the
+witness. Equal time boundaries are treated conservatively as overlapping,
+because the clock may not resolve the order.
+
+The search state consists of a bit mask of already ordered operations and
+the index of the last accepted receipt. That receipt uniquely determines
+the next durable snapshot, so revisiting the same pair cannot change the
+remaining search result. At most `1 + n * 2^(n-1)` search nodes are
+possible for n completed calls. Each candidate checks its predecessor
+mask, applies the model transition, and compares the entire receipt,
+including strict JSON types. The final leaf must agree with the supplied
+final durable snapshot. A rejected guard is represented as a no-change
+transition and still participates in the order.
+
+This bounds resources without relying on factorial permutation enumeration.
+The verifier only accepts histories of at most 12 operations. It does not
+claim to detect omitted calls, authenticate timestamps or snapshots, or
+establish that arbitrary initial snapshots are historically reachable.
+The independent TLC state and edge checks cover the finite authority
+domain; process-exit controls separately cover lost replies.

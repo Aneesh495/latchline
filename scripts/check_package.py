@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import venv
 from zipfile import ZipFile
 
@@ -77,18 +78,44 @@ def exercise(wheel, jar):
             directory).stdout.strip()
         if not Path(provenance).is_relative_to(environment):
             raise ValueError("CLI was not imported from the isolated installation")
-        authority, scenario, persist, certify = (command(name) for name in
-            ("latchline", "latchline-scenario", "latchline-persist", "latchline-certify"))
+        authority, scenario, persist, certify, history = (command(name) for name in
+            ("latchline", "latchline-scenario", "latchline-persist", "latchline-certify",
+             "latchline-history"))
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)
         if db.exists():
             raise ValueError("status unexpectedly created a database")
-        checked([authority, db, "init"], directory)
-        applied = json.loads(checked([authority, db, "claim", "index", "worker-a"], directory).stdout)
-        rejected = json.loads(checked([authority, db, "commit", "index", "worker-b", "1"],
-                                      directory, status=1).stdout)
+        initial = json.loads(checked([authority, db, "init"], directory).stdout)["state"]
+        operations = []
+
+        def record(spec, cli, status=0):
+            start = time.monotonic_ns()
+            receipt = json.loads(checked([authority, db, *cli], directory, status=status).stdout)
+            end = time.monotonic_ns()
+            operations.append({"start_ns": start, "end_ns": end,
+                               "command": spec, "receipt": receipt})
+            return receipt
+
+        applied = record({"action": "claim", "job": "index", "worker": "worker-a"},
+                         ["claim", "index", "worker-a"])
+        rejected = record({"action": "commit", "job": "index", "worker": "worker-b", "token": 1},
+                          ["commit", "index", "worker-b", "1"], status=1)
         if applied["result"] != "applied" or rejected["result"] != "rejected" or applied["state"] != rejected["state"]:
             raise ValueError("inconsistent installed command receipts")
+        # Real subprocess start/end intervals, reversed in the input document.
+        # The rejected command is still in the completed operation history.
+        captured = directory / "authority-history.json"
+        document = {"version": 1, "initial": initial, "operations": operations[::-1],
+                    "final": rejected["state"]}
+        captured.write_text(json.dumps(document))
+        proof = json.loads(checked([history, captured], directory).stdout)
+        if proof != {"version": 1, "serial_order": [1, 0]}:
+            raise ValueError("installed history checker lost actual call ordering")
+        document["operations"][0]["receipt"]["result"] = "applied"
+        captured.write_text(json.dumps(document))
+        invalid = checked([history, captured], directory, status=2)
+        if invalid.stdout or "no legal serial order" not in invalid.stderr:
+            raise ValueError("installed history checker accepted a forged receipt")
         snapshot = db.read_bytes()
         report = json.loads(checked([authority, db, "explain"], directory).stdout)
         outcomes = {(entry["command"]["action"], entry["command"]["job"],
@@ -134,7 +161,7 @@ def exercise(wheel, jar):
                 raise ValueError("inspection reported a tampered receipt")
             checked([certify, jar, example, receipt], directory, status=2)
             print(f"{name}: {certification.stdout.strip()}")
-        print("Installed operational, scenario, persistence and certification CLIs passed.")
+        print("Installed operational, scenario, persistence, certification and history CLIs passed.")
 
 
 def main():

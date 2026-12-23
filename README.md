@@ -34,6 +34,54 @@ This is a bounded, local authority demonstration, not a production queue.
 See the installed gallery below for reproducible scenarios and independent
 model certification.
 
+## Check an operational history
+
+An installed `latchline-history history.json` checks whether completed
+authority calls admit a legal serial execution. The input includes initial
+and final durable snapshots, each command and actual receipt, and start/end
+times from the same monotonic clock. Array order is not assumed to be the
+execution order.
+
+Capture a simple history against a new SQLite file using the installed
+package in a temporary working directory:
+
+```python
+import json
+import time
+from pathlib import Path
+from latchline.sqlite_store import Authority
+
+with Authority(Path("authority.db")) as db:
+    before = db.read()
+    operations = []
+    for spec in [
+        {"action": "claim", "job": "index", "worker": "worker-a"},
+        {"action": "commit", "job": "index", "worker": "worker-b", "token": 1},
+        {"action": "commit", "job": "index", "worker": "worker-a", "token": 1},
+    ]:
+        start = time.monotonic_ns()
+        receipt = db.execute(spec)
+        end = time.monotonic_ns()
+        operations.append({"start_ns": start, "end_ns": end,
+                           "command": spec, "receipt": receipt})
+    document = {"version": 1, "initial": before,
+                "operations": operations, "final": db.read()}
+Path("history.json").write_text(json.dumps(document))
+```
+
+```sh
+latchline-history history.json
+# {"version": 1, "serial_order": [0, 1, 2]}
+```
+
+The wrong-owner rejection is still a completed call. Tampering with its
+receipt, leaving out a state change, or providing impossible real-time
+ordering makes the check fail with exit status 2. A successful result is
+one witness order of the supplied operations, not proof that the log is
+complete or authentic. The 12-call bound applies to each history. All
+operations must have completed; recovery of an interrupted call is
+covered separately by the process-exit tests and TLA+ restart model.
+
 ## Verification
 
 Run the safety checks, fault controls and reachability witnesses

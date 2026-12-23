@@ -10,10 +10,11 @@ import sys
 import tempfile
 import time
 
-from .history import MAX_OPERATIONS, _fields, verify
+from .history import _fields, verify
+from .capture_plan import MAX_OPERATIONS, validate_plan
 from .replay import same
 from .replay_pair_restart import durable, initial
-from .scenario import ACTIONS, command, load, loads
+from .scenario import ACTIONS, load, loads
 from .sqlite_store import validate_record
 
 
@@ -29,27 +30,9 @@ def example(name):
     if name not in EXAMPLES:
         raise ValueError(f"unknown capture example: {name}")
     document = loads(files("latchline.capture_examples").joinpath(name + ".json").read_text(encoding="utf-8"))
-    _plan(document)
+    validate_plan(document)
     return document
 
-
-def _plan(document):
-    _fields(document, ("version", "batches"), "invalid capture plan fields")
-    if type(document["version"]) is not int or document["version"] != 1:
-        raise ValueError("unsupported capture plan version")
-    batches = document["batches"]
-    if type(batches) is not list or any(type(batch) is not list or not batch for batch in batches):
-        raise ValueError("expected an array of nonempty command batches")
-    if sum(map(len, batches)) > MAX_OPERATIONS:
-        raise ValueError(f"capture supports at most {MAX_OPERATIONS} completed calls")
-    for batch in batches:
-        for spec in batch:
-            if type(spec) is not dict or "expect" in spec:
-                raise ValueError("invalid capture command")
-            command({**spec, "expect": "applied"})
-            if spec["action"] in ("crash", "recover"):
-                raise ValueError("capture accepts completed operational commands only")
-    return batches
 
 
 def _invoke(database, args, expected=None):
@@ -83,7 +66,7 @@ def capture(plan):
     Parallel scheduling is deliberately nondeterministic. No existing database
     or user path is opened, and an error discards the whole experiment.
     """
-    batches = _plan(plan)
+    batches = validate_plan(plan)
     with tempfile.TemporaryDirectory(prefix="latchline-capture-") as directory:
         database = Path(directory) / "authority.db"
         _, _, first = _invoke(database, ["init"], "initialized")
@@ -106,13 +89,13 @@ def capture(plan):
         _, _, final = _invoke(database, ["status"], "read")
     document = {"version": 1, "initial": first["state"], "operations": operations,
                 "final": final["state"]}
-    verify(document)
+    verify(document, plan=plan)
     return document
 
 
-def save(document, output):
+def save(document, output, *, plan=None):
     """Publish only a verified complete history, atomically and without clobbering."""
-    order = verify(document)
+    order = verify(document, plan=plan)
     output = Path(output)
     with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".latchline-history-") as temp:
         temp.write((json.dumps(document, sort_keys=True, indent=2) + "\n").encode("utf-8"))
@@ -144,7 +127,7 @@ def main():
             if args.show_example:
                 report = example(args.show_example)
             else:
-                batches = _plan(load(args.validate_plan))
+                batches = validate_plan(load(args.validate_plan))
                 report = {"version": 1, "batch_sizes": list(map(len, batches)),
                           "operations": sum(map(len, batches))}
         except (OSError, ValueError) as error:
@@ -160,7 +143,7 @@ def main():
             raise FileExistsError(f"output already exists: {output}")
         plan = example(args.example) if args.example else load(args.paths[0])
         history = capture(plan)
-        order = save(history, output)
+        order = save(history, output, plan=plan)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Capture rejected: {error}", file=sys.stderr)
         return 2

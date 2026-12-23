@@ -69,6 +69,9 @@ latchline-capture --show-example stale-worker > custom-plan.json
 latchline-capture --validate-plan custom-plan.json
 latchline-capture --example stale-worker stale-history.json
 latchline-history stale-history.json --explain
+# A customized capture can also verify its original plan.
+latchline-capture custom-plan.json custom-history.json
+latchline-history custom-history.json --plan custom-plan.json --explain
 ```
 
 | Experiment | What to inspect in the verified witness |
@@ -76,6 +79,14 @@ latchline-history stale-history.json --explain
 | `competing-claims` | Exactly one worker claims the job; the other is rejected by phase. The winner is not fixed. |
 | `independent-jobs` | Both workers claim, commit and acknowledge distinct jobs. Interleavings may differ. |
 | `stale-worker` | An expired owner and obsolete epoch each fail; the new owner commits and repeated acknowledgement changes nothing. |
+
+With `--plan`, verification also checks the fresh initial state, exact
+command coverage in capture-array order, and each inter-batch barrier.
+The witness respects those barriers even when clock samples tie. The
+report binds the supplied plan's canonical JSON SHA-256, batch sizes and
+operation count. The plan verifies consistency, not provenance or the
+authenticity of the recorded calls. Use the same plan when certifying a
+trace with TLC and replaying it offline.
 
 All three plans are packaged into the wheel, use at most twelve completed
 calls, and are exercised through the installed capture, TLC certification

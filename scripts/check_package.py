@@ -2,6 +2,7 @@
 """Verify a wheel's model payload and run installed CLI paths outside the checkout."""
 import argparse
 import json
+import hashlib
 from pathlib import Path
 import os
 import subprocess
@@ -162,10 +163,24 @@ def exercise(wheel, jar):
             if [r["command"] for r in doc["operations"]] != [
                     command for batch in packaged_plan["batches"] for command in batch]:
                 raise ValueError("installed experiment did not execute the packaged plan")
-            certified = json.loads(checked([history, captured_path, "--tlc-jar", jar,
-                                             "--trace-output", path, "--explain"], directory).stdout)
-            offline = json.loads(checked([history, captured_path, "--trace-input", path,
-                                           "--explain"], directory).stdout)
+            certified = json.loads(checked([history, captured_path, "--plan", export_path,
+                                             "--tlc-jar", jar, "--trace-output", path,
+                                             "--explain"], directory).stdout)
+            offline = json.loads(checked([history, captured_path, "--plan", export_path,
+                                           "--trace-input", path, "--explain"], directory).stdout)
+            expected_binding = {"sha256": hashlib.sha256(json.dumps(packaged_plan, sort_keys=True,
+                                  separators=(",", ":")).encode()).hexdigest(),
+                                "batch_sizes": summary["batch_sizes"], "operations": len(doc["operations"])}
+            if certified.get("plan_verification") != expected_binding or offline.get("plan_verification") != expected_binding:
+                raise ValueError("installed proof was not bound to the intended capture plan")
+            # A legal receipt document with an incomplete experiment plan must
+            # fail even though its ordinary serial-order proof still succeeds.
+            bad_plan = directory / f"gallery-{name}-wrong-plan.json"
+            bad_plan.write_text(json.dumps({"version": 1, "batches": []}))
+            bad = checked([history, captured_path, "--plan", bad_plan,
+                           "--trace-input", path], directory, status=2)
+            if bad.stdout or "plan command coverage" not in bad.stderr:
+                raise ValueError("installed verification accepted a mismatched capture plan")
             rows = certified["explanation"]["steps"]
             if (not certified.get("tlc_certified") or not offline.get("trace_replayed")
                     or certified["serial_order"] != reported["serial_order"]

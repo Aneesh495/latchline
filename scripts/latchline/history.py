@@ -3,17 +3,18 @@ import argparse
 from copy import deepcopy
 from functools import lru_cache
 import json
+import hashlib
 from pathlib import Path
 import sys
 import subprocess
 
+from .capture_plan import MAX_OPERATIONS, validate_plan
 from .replay import same
 from .replay_pair import GuardRejected
-from .replay_pair_restart import durable, step, violations
+from .replay_pair_restart import durable, initial, step, violations
 from .scenario import MODE, command, load
 from .sqlite_store import validate_record
 
-MAX_OPERATIONS = 12
 
 
 def _fields(value, fields, message):
@@ -55,11 +56,34 @@ def _validate(document):
     return actions
 
 
-def serial_order(document):
+def _plan_predecessors(document, plan):
+    batches = validate_plan(plan)
+    if not same(document["initial"], durable(initial())):
+        raise ValueError("capture plan requires the fresh initial state")
+    operations = document["operations"]
+    planned = [spec for batch in batches for spec in batch]
+    if not same(planned, [row["command"] for row in operations]):
+        raise ValueError("history does not match plan command coverage in capture order")
+    predecessors = []
+    offset = 0
+    prior_end = None
+    for batch in batches:
+        group = operations[offset:offset + len(batch)]
+        if prior_end is not None and min(row["start_ns"] for row in group) < prior_end:
+            raise ValueError("history crosses a plan batch barrier")
+        # A plan establishes an explicit barrier even when clock samples tie.
+        predecessors.extend([(1 << offset) - 1] * len(batch))
+        offset += len(batch)
+        prior_end = max(row["end_ns"] for row in group)
+    return predecessors
+
+
+def serial_order(document, *, plan=None):
     """Return a tuple of operation indices, or None for an impossible history.
 
     Intervals must use a shared monotonic clock. Equal boundaries allow
-    either order. Only completed calls are represented. Snapshot validity
+    either order unless a supplied capture plan establishes a barrier.
+    Only completed calls are represented. Snapshot validity
     is checked, but independent TLC reachability is a separate proof.
     """
     actions = _validate(document)
@@ -68,6 +92,8 @@ def serial_order(document):
     predecessors = [sum(1 << j for j, left in enumerate(operations)
                         if left["end_ns"] < right["start_ns"])
                     for right in operations]
+    if plan is not None:
+        predecessors = [a | b for a, b in zip(predecessors, _plan_predecessors(document, plan))]
     full = (1 << count) - 1
 
     @lru_cache(maxsize=None)
@@ -101,8 +127,8 @@ def serial_order(document):
     return search(0, -1)
 
 
-def verify(document):
-    order = serial_order(document)
+def verify(document, *, plan=None):
+    order = serial_order(document, plan=plan)
     if order is None:
         raise ValueError("no legal serial order for the supplied receipts")
     return order
@@ -163,6 +189,7 @@ def main():
                         help="replay a saved witness offline without invoking TLC")
     parser.add_argument("--trace-output", type=Path,
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
+    parser.add_argument("--plan", type=Path, help="verify capture plan coverage and batch barriers")
     parser.add_argument("--explain", action="store_true",
                         help="include guard diagnostics and snapshots for the verified witness")
     args = parser.parse_args()
@@ -171,8 +198,18 @@ def main():
     proof = {"version": 1}
     try:
         document = load(args.history)
-        order = verify(document)
+        plan = load(args.plan) if args.plan is not None else None
+        if args.plan is not None:
+            # Explicit null is invalid; do not silently drop a requested check.
+            batches = validate_plan(plan)
+        order = verify(document, plan=plan)
         proof["serial_order"] = order
+        if args.plan is not None:
+            proof["plan_verification"] = {
+                "sha256": hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
+                "batch_sizes": list(map(len, batches)),
+                "operations": sum(map(len, batches)),
+            }
         if args.tlc_jar is not None:
             from .history_tlc import check
             check(args.tlc_jar, document, order, trace_output=args.trace_output)

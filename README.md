@@ -121,6 +121,23 @@ matched their respective captures under the offline replay checks. It is
 not a new TLC execution or proof of the provenance of either file; two
 valid traces may contain identical states when the outcomes agree.
 
+To summarize a cohort of repeated executions of the same plan:
+
+```sh
+latchline-capture race.json third.json
+latchline-history first.json --cohort second.json third.json --plan race.json
+```
+
+The model verifies every capture before emitting a report. The report groups
+exact observed receipts (including intermediate snapshots) and final states,
+ignoring absolute clock samples and arbitrary witness selection. It includes
+per-operation applied/rejected counts and zero-based capture indices. Up to
+1,000 captures are accepted; an identical full capture document, including a
+copy or alias, is refused rather than counted twice. These are descriptive
+counts of supplied captures, not estimates of scheduler probabilities or proof
+of independent runs. Cohort mode does not independently invoke TLC; certify
+each capture separately if that guarantee is needed.
+
 All three plans are packaged into the wheel, use at most twelve completed
 calls, and are exercised through the installed capture, TLC certification
 and offline trace-replay CLIs in release verification. They use fresh

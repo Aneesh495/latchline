@@ -255,6 +255,38 @@ def exercise(wheel, jar):
             raise ValueError("installed comparison accepted reuse of the same trace file")
         print("Installed repeated experiment comparison matched actual receipts and replayed both saved traces.")
 
+        third_capture = directory / "competing-third.json"
+        checked([capture, shared_plan, third_capture], directory)
+        third_doc = json.loads(third_capture.read_bytes())
+        docs = [first_doc, second_doc, third_doc]
+        cohort = json.loads(checked([history, first_capture, "--cohort", second_capture, third_capture,
+                                     "--plan", shared_plan], directory).stdout)
+        expected_observations = []
+        for i, doc in enumerate(docs):
+            observation = {"receipts": [row["receipt"] for row in doc["operations"]],
+                           "final": doc["final"]}
+            group = next((x for x in expected_observations
+                          if x["receipts"] == observation["receipts"] and x["final"] == observation["final"]), None)
+            if group is None:
+                group = {**observation, "capture_indices": [], "count": 0}
+                expected_observations.append(group)
+            group["capture_indices"].append(i)
+            group["count"] += 1
+        expected_counts = [{"operation_index": i,
+                            **{result: sum(doc["operations"][i]["receipt"]["result"] == result
+                                           for doc in docs) for result in ("applied", "rejected")}}
+                           for i in range(len(first_doc["operations"]))]
+        if cohort != {"version": 1, "kind": "model-verified-cohort",
+                      "plan_verification": left_proof["plan_verification"], "capture_count": 3,
+                      "operation_results": expected_counts, "outcomes": expected_observations}:
+            raise ValueError("installed cohort did not group actual observed receipts")
+        bad = checked([history, first_capture, "--cohort", second_capture, first_capture,
+                       "--plan", shared_plan], directory, status=2)
+        if bad.stdout or "duplicate capture" not in bad.stderr:
+            raise ValueError("installed cohort accepted duplicate capture")
+        print("Installed cohort grouped three actual captures and rejected duplicate input.")
+
+
         db = directory / "fresh #?.db"
         checked([authority, db, "status"], directory, status=2)
         if db.exists():

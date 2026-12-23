@@ -284,6 +284,50 @@ def compare(left, right, *, plan):
     })
 
 
+
+def _canonical(document):
+    return json.dumps(document, sort_keys=True, separators=(",", ":"))
+
+
+def summarize(documents, *, plan):
+    """Group verified capture outcomes, ignoring clock samples and witness choice.
+
+    Counts describe supplied distinct captures, not independent random trials.
+    Identical full documents are rejected to prevent obvious accidental reuse.
+    """
+    batches = validate_plan(plan)
+    if not 2 <= len(documents) <= 1000:
+        raise ValueError("cohort requires between 2 and 1000 captures")
+    seen, groups = set(), {}
+    results = [{"operation_index": i, "applied": 0, "rejected": 0}
+               for i in range(sum(map(len, batches)))]
+    for i, document in enumerate(documents):
+        try:
+            verify(document, plan=plan)
+        except ValueError as error:
+            raise ValueError(f"capture {i}: {error}") from error
+        identity = _canonical(document)
+        if identity in seen:
+            raise ValueError(f"capture {i}: duplicate capture document")
+        seen.add(identity)
+        receipts = [row["receipt"] for row in document["operations"]]
+        for index, receipt in enumerate(receipts):
+            results[index][receipt["result"]] += 1
+        observation = {"receipts": receipts, "final": document["final"]}
+        key = _canonical(observation)
+        group = groups.setdefault(key, {**observation, "capture_indices": [], "count": 0})
+        group["capture_indices"].append(i)
+        group["count"] += 1
+    return deepcopy({
+        "version": 1,
+        "kind": "model-verified-cohort",
+        "plan_verification": _plan_binding(plan, batches),
+        "capture_count": len(documents),
+        "operation_results": results,
+        "outcomes": list(groups.values()),
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
@@ -295,7 +339,9 @@ def main():
     parser.add_argument("--trace-output", type=Path,
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
     parser.add_argument("--plan", type=Path, help="verify capture plan coverage and batch barriers")
-    parser.add_argument("--compare", type=Path, help="compare a second capture of the same plan")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--compare", type=Path, help="compare a second capture of the same plan")
+    comparison.add_argument("--cohort", type=Path, nargs="+", help="summarize two or more captures of the same plan")
     parser.add_argument("--compare-traces", nargs=2, type=Path, metavar=("LEFT_TRACE", "RIGHT_TRACE"),
                         help="replay separate saved witness traces for both compared captures")
     parser.add_argument("--explain", action="store_true",
@@ -307,9 +353,9 @@ def main():
         parser.error("--trace-output requires --tlc-jar")
     if args.compare_traces is not None and args.compare is None:
         parser.error("--compare-traces requires --compare")
-    if args.compare is not None and (args.plan is None or args.explain or args.diagnose
+    if (args.compare is not None or args.cohort is not None) and (args.plan is None or args.explain or args.diagnose
             or args.tlc_jar is not None or args.trace_input is not None or args.trace_output is not None):
-        parser.error("--compare requires --plan and cannot be combined with proof or diagnostic options")
+        parser.error("--compare/--cohort require --plan and cannot be combined with proof or diagnostic options")
     proof = {"version": 1}
     try:
         document = load(args.history)
@@ -317,6 +363,11 @@ def main():
         if args.plan is not None:
             # Explicit null is invalid; do not silently drop a requested check.
             batches = validate_plan(plan)
+        if args.cohort is not None:
+            if len(args.cohort) >= 1000:
+                raise ValueError("cohort requires between 2 and 1000 captures")
+            print(json.dumps(summarize([document, *(load(path) for path in args.cohort)], plan=plan)))
+            return 0
         if args.compare is not None:
             right = load(args.compare)
             result = compare(document, right, plan=plan)

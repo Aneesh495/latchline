@@ -168,3 +168,11 @@ The report is diagnostic and opt-in, with no change to the default proof
 receipt or the semantics of fresh TLC certification and offline replay.
 A coherent report never establishes completeness or authenticity of the
 underlying observation.
+
+
+A repeated-plan cohort verifies each input separately and groups by canonical
+JSON of all plan-indexed receipts and the final durable record. Complete
+capture identity includes the intervals for accidental duplicate detection;
+the outcome identity excludes them. Group membership is exact rather than
+based solely on a final owner or chosen serialization. No statistical
+independence or authenticated provenance is inferred from distinct inputs.

@@ -1,6 +1,7 @@
 """Concurrent process receipts must admit a legal serial history."""
 from itertools import permutations
 import multiprocessing as mp
+import os
 from pathlib import Path
 from queue import Empty
 import tempfile
@@ -50,6 +51,30 @@ def worker(path, index, spec, ready, gate, receipts):
         result = db.execute(spec)
         end = time.monotonic_ns()
         receipts.put((index, start, end, result))
+
+
+def crash_worker(path, spec, point, ready, at_checkpoint, abort):
+    with Authority(path, existing=True) as db:
+        ready.set()
+        def checkpoint(name):
+            if name == point:
+                at_checkpoint.set()
+                if not abort.wait(10):
+                    raise TimeoutError("crash gate was not released")
+                os._exit(73)
+        db.apply({**spec, "expect": "applied"}, checkpoint=checkpoint)
+
+
+def sibling_worker(path, spec, ready, gate, attempting, receipts):
+    with Authority(path, existing=True) as db:
+        ready.set()
+        if not gate.wait(10):
+            raise TimeoutError("sibling gate was not released")
+        def trace(sql):
+            if sql == "BEGIN IMMEDIATE":
+                attempting.set()
+        db.connection.set_trace_callback(trace)
+        receipts.put(db.execute(spec))
 
 
 def claim(job, worker="worker-a"):
@@ -135,6 +160,78 @@ class ContentionTests(unittest.TestCase):
 
     def test_sibling_claims_preserve_both_jobs(self):
         self.exercise([], [claim("index"), claim("ingest")])
+
+    def exercise_crash(self, point):
+        # Both writers establish independent connections before the first
+        # transaction. The sibling attempts its command after the checkpoint
+        # but before the interrupted writer is permitted to exit.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "authority.db"
+            with Authority(path) as db:
+                for spec in (claim("index"), claim("ingest")):
+                    self.assertEqual(db.execute(spec)["result"], "applied")
+                before = db.read()
+            ctx = mp.get_context("spawn")
+            ready, gate, attempting, crash_ready, at_checkpoint, abort = (
+                ctx.Event() for _ in range(6))
+            receipts = ctx.Queue()
+            sibling = ctx.Process(target=sibling_worker,
+                                  args=(path, cancel("ingest"), ready, gate,
+                                        attempting, receipts))
+            crashed = ctx.Process(target=crash_worker,
+                                  args=(path, commit("index"), point, crash_ready,
+                                        at_checkpoint, abort))
+            started = []
+            try:
+                sibling.start()
+                started.append(sibling)
+                self.assertTrue(ready.wait(10))
+                crashed.start()
+                started.append(crashed)
+                self.assertTrue(crash_ready.wait(10))
+                self.assertTrue(at_checkpoint.wait(10))
+                gate.set()
+                self.assertTrue(attempting.wait(10))
+                if point == "before_commit":
+                    # The write lock must still protect the uncommitted record.
+                    with self.assertRaises(Empty):
+                        receipts.get(timeout=0.15)
+                abort.set()
+                crashed.join(10)
+                self.assertEqual(crashed.exitcode, 73)
+                receipt = receipts.get(timeout=10)
+                sibling.join(10)
+                self.assertEqual(sibling.exitcode, 0)
+            finally:
+                gate.set()
+                abort.set()
+                for child in started:
+                    if child.is_alive():
+                        child.terminate()
+                    child.join(10)
+                    child.close()
+                receipts.close()
+                receipts.join_thread()
+            current = {**before, "online": True, "interruptedPair": False}
+            if point == "after_commit":
+                current = step(current, command({**commit("index"), "expect": "applied"}), MODE)
+            current = step(current, command({**cancel("ingest"), "expect": "applied"}), MODE)
+            expected = durable(current)
+            self.assertEqual(receipt, {"version": 1, "result": "applied", "state": expected})
+            with Authority(path, existing=True, read_only=True) as db:
+                self.assertEqual(db.read(), expected)
+            with Authority(path, existing=True) as db:
+                retry = db.execute(commit("index"))
+                self.assertEqual(retry["result"],
+                                 "applied" if point == "before_commit" else "rejected")
+                self.assertEqual(retry["state"]["jobs"]["ingest"], expected["jobs"]["ingest"])
+                self.assertEqual(db.execute(ack("index"))["result"], "applied")
+
+    def test_contending_sibling_survives_rollback_on_process_exit(self):
+        self.exercise_crash("before_commit")
+
+    def test_contending_sibling_survives_lost_commit_reply(self):
+        self.exercise_crash("after_commit")
 
     def test_oracle_rejects_two_successful_competing_claims(self):
         before = durable(initial())

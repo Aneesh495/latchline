@@ -405,7 +405,11 @@ then releases them together. It checks conflicting commit, expiry, cancellation,
 reclaim and sibling acknowledgement/claim operations. Each receipt and the
 reopened durable record must match at least one serial execution of the bounded
 model, consistent with observed invocation and completion times. This checks
-the sampled histories, not all possible concurrent schedules.
+the sampled histories, not all possible concurrent schedules. Two more
+process tests interrupt a writer immediately before or after its commit while
+a sibling writer is attempting another transaction. They check the sibling
+receipt, the reopened durable state, and the retry/acknowledgement outcome.
+These are abrupt process exits, not simulated exceptions or power-loss tests.
 
 `explain` reads one consistent SQLite snapshot using a read-only connection
 and lists all 24 concrete service commands. Each entry contains the command,

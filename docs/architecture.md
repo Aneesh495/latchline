@@ -84,7 +84,8 @@ hardware faults.
 | Deliberate controls and witnesses | Exact failure property or designated reachable outcome, plus independently replayed trace | Safety of deliberately broken profiles |
 | Pure Python replay | Complete trace and receipt transitions are internally consistent | Independent proof of the model |
 | SQLite command coverage | 545 reopened durable records × 24 commands, guard and successor checks | Every production interleaving or independent transition semantics |
-| SQLite contention histories | Four synchronized multi-process races, matching every receipt and the final durable state to a legal real-time-respecting serial order | Exhaustive scheduling, arbitrary process counts or crash faults during contention |
+| SQLite contention histories | Four synchronized multi-process races, matching every receipt and the final durable state to a legal real-time-respecting serial order | Exhaustive scheduling or arbitrary process counts |
+| SQLite contention crash controls | Abrupt writer exit before and after commit during a sibling write, checking exact receipt, durable record and retry | Power loss, storage corruption or arbitrary crash timing |
 | TLC state projection | Exact equality of all 545 durable records from both implementations | Equality of every transition edge or real I/O fault behavior |
 | TLC edge certificate | All 13,080 observed online SQLite outcomes and durable successor records checked against actual model action enabledness and successor uniqueness | Offline service calls or unbounded I/O faults |
 | TLC scenario certificate | Each declared applied/rejected command matches the actual TLA+ action/guard, with a terminal witness | All schedules beyond that bounded scenario |

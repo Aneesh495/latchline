@@ -47,6 +47,16 @@ class HistoryCertificate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invariant ReceiptMatches is violated'):
             check(JAR, bad, (0, 1, 2))
 
+    def test_forged_rejection_of_enabled_stutter(self):
+        ack = {"action": "ack", "job": "index", "worker": "worker-a", "token": 1}
+        doc = history([CLAIM, COMMIT, ack, ack])
+        self.assertEqual(doc['operations'][3]['receipt']['state'],
+                         doc['operations'][2]['receipt']['state'])
+        self.assertEqual(check(JAR, doc, (0, 1, 2, 3)), 4)
+        doc['operations'][3]['receipt']['result'] = 'rejected'
+        with self.assertRaisesRegex(ValueError, 'Invariant GuardMatches is violated'):
+            check(JAR, doc, (0, 1, 2, 3))
+
     def test_final_and_empty_history(self):
         doc = history([])
         self.assertEqual(check(JAR, doc, ()), 0)

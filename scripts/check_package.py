@@ -107,6 +107,24 @@ def exercise(wheel, jar):
         offline = json.loads(checked([history, output, "--trace-input", capture_trace], directory).stdout)
         if offline != {**capture_proof, "trace_replayed": True}:
             raise ValueError("captured history was not replayed offline")
+        observed = json.loads(checked([history, output, "--trace-input", capture_trace,
+                                       "--explain"], directory).stdout)
+        explanation = observed.pop("explanation")
+        rows = explanation["steps"]
+        if (observed != offline or explanation["serial_order"] != offline["serial_order"]
+                or len(rows) != 4
+                or [r["operation_index"] for r in rows] != offline["serial_order"]
+                or [r["outcome"] for r in rows] != ["applied", "rejected", "applied", "rejected"]
+                or [r["reason"] for r in rows] != [None, "phase", None, "phase"]
+                or rows[0]["before"] != captured_doc["initial"]
+                or rows[-1]["after"] != captured_doc["final"]):
+            raise ValueError("installed explanation disagrees with captured and replayed history")
+        for r in rows:
+            actual = captured_doc["operations"][r["operation_index"]]
+            if (r["command"] != actual["command"] or r["after"] != actual["receipt"]["state"]
+                    or r["start_offset_ns"] + explanation["clock_origin_ns"] != actual["start_ns"]
+                    or r["end_offset_ns"] + explanation["clock_origin_ns"] != actual["end_ns"]):
+                raise ValueError("installed explanation changed a captured observation")
         before = output.read_bytes()
         duplicate = checked([capture, plan, output], directory, status=2)
         if duplicate.stdout or output.read_bytes() != before:
@@ -144,7 +162,14 @@ def exercise(wheel, jar):
             raise ValueError("installed history checker lost actual call ordering")
         trace = directory / "history-proof.json"
         independent = json.loads(checked([history, captured, "--tlc-jar", jar,
-                                          "--trace-output", trace], directory).stdout)
+                                          "--trace-output", trace, "--explain"], directory).stdout)
+        details = independent.pop("explanation")
+        if (details["serial_order"] != [1, 0] or len(details["steps"]) != 2
+                or details["steps"][1]["reason"] != "owner"
+                or details["steps"][1]["outcome"] != "rejected"
+                or details["steps"][1]["must_follow"] != [1]
+                or details["steps"][1]["before"] != details["steps"][1]["after"]):
+            raise ValueError("TLC-certified explanation lost the wrong-owner rejection")
         if not trace.is_file() or json.loads(trace.read_text())["counterexample"]["state"][-1][1]["pc"] != 3:
             raise ValueError("installed history checker did not export the terminal TLC witness")
         replay = json.loads(checked([history, captured, "--trace-input", trace], directory).stdout)
@@ -154,7 +179,7 @@ def exercise(wheel, jar):
         forged_trace["counterexample"]["state"][-1][1]["pc"] = 0
         tampered = directory / "tampered-trace.json"
         tampered.write_text(json.dumps(forged_trace))
-        invalid_trace = checked([history, captured, "--trace-input", tampered], directory, status=2)
+        invalid_trace = checked([history, captured, "--trace-input", tampered, "--explain"], directory, status=2)
         if invalid_trace.stdout:
             raise ValueError("installed offline verifier accepted a forged trace")
         checked([history, captured, "--trace-output", directory / "unproven.json"], directory, status=2)

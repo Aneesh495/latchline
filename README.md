@@ -115,6 +115,29 @@ success receipt. This is an offline consistency check, not authentication
 of the file's origin, and requires the corresponding history and model
 version. The input option cannot be combined with TLC or trace export.
 
+Inspect the witness without changing the default proof receipt:
+
+```sh
+latchline-history history.json --explain
+latchline-history history.json --trace-input history-proof.json --explain
+```
+
+The optional `explanation` section includes the selected serial order and
+one row per completed call. Each row identifies the original input index,
+command, model-derived guard reason (such as `owner`, `token` or `phase`),
+and full before/after durable snapshots. Successful operations that leave
+the entire durable record unchanged are labeled `applied-no-change`. A
+rejected operation is always unchanged, but is not the same as an
+idempotent successful operation. Times are nanosecond offsets from the
+earliest supplied start; `must_follow` lists the input indices with strictly
+earlier completion. These intervals include launch and receipt collection,
+not exact lock-acquisition timestamps. The chosen serial order is a legal
+witness, not a claim to reconstruct the real scheduler order. Guard reasons
+are inferred from the model at that witness state, not recorded errors
+from the original processes. If verification or optional trace replay
+fails, no explanation is emitted. An empty history has a null clock origin
+and no rows.
+
 ## Verification
 
 Run the safety checks, fault controls and reachability witnesses

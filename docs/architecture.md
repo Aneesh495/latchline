@@ -134,3 +134,37 @@ wrong guard or state, timeout, or unavailable TLC cannot produce success.
 This validates model reachability, not the provenance of a real database.
 The independent TLC state and edge checks cover the finite authority
 domain; process-exit controls separately cover lost replies.
+
+
+### Capture boundary and diagnostic witness
+
+```mermaid
+flowchart LR
+    Plan["Bounded plan"] --> Parent["Capture parent: one monotonic clock"]
+    Parent --> Calls["Independent authority CLI subprocesses"]
+    Calls --> Db[("Disposable transactional SQLite")]
+    Calls --> Log["Completed receipts with closed intervals"]
+    Log --> Order["Search: serial order and complete receipt equality"]
+    Order --> Report["Optional explain: guard reason and snapshots"]
+    Order --> TLC["Optional TLC: reachable initial state and serial guards"]
+    TLC --> Trace["Exported trace, independently replayed"]
+    Trace --> Offline["Offline verifier"]
+    Offline --> Report
+```
+
+The capture parent validates the whole plan before starting children and
+waits for one batch to finish before launching the next. The database is
+never an external user's existing authority. Successful capture publishes
+a fresh history through a staged atomic link. The capture interval is
+conservative: process setup and receipt collection are part of the window.
+
+The explanation renderer follows the same verified serial witness and
+replays each command against its preceding full snapshot. It confirms the
+full receipt again, retains the model's guard reason for rejection, and
+distinguishes a successful no-change operation from rejection. It exposes
+the strict real-time predecessor indices and clock-relative intervals; it
+does not choose an arbitrary timestamp to serve as a linearization point.
+The report is diagnostic and opt-in, with no change to the default proof
+receipt or the semantics of fresh TLC certification and offline replay.
+A coherent report never establishes completeness or authenticity of the
+underlying observation.

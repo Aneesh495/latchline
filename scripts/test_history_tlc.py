@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import json
 import unittest
@@ -141,6 +142,49 @@ class HistoryCertificate(unittest.TestCase):
         edges[1][0] = deepcopy(states[1])
         with self.assertRaisesRegex(ValueError, 'illegal model reachability prefix'):
             verify_trace(forged, doc, ())
+
+    def test_offline_cli_replays_real_export_without_java(self):
+        doc = history([CLAIM, COMMIT, EXPIRE], [(1, 4), (2, 3), (5, 6)])
+        doc['operations'].reverse()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            source, output = path / 'history.json', path / 'proof.json'
+            source.write_text(json.dumps(doc))
+            check(JAR, doc, verify(doc), trace_output=output)
+            def cli(*args):
+                import os
+                env = {**os.environ, 'PATH': str(path),
+                       'PYTHONPATH': str(Path(__file__).resolve().parent)}
+                return subprocess.run([sys.executable, '-m', 'latchline.history',
+                                       str(source), *map(str, args)],
+                                      env=env, cwd=path, capture_output=True,
+                                      text=True, timeout=15)
+            original = output.read_bytes()
+            result = cli('--trace-input', output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {'version': 1,
+                'serial_order': [2, 1, 0], 'trace_replayed': True})
+            bad = deepcopy(json.loads(original))
+            bad['counterexample']['state'][-1][1]['pc'] = 1
+            for payload in (json.dumps(bad), '{"vars": [], "vars": []}', 'null'):
+                output.write_text(payload)
+                rejected = cli('--trace-input', output)
+                self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                self.assertFalse(rejected.stdout)
+            output.write_bytes(original)
+            for args in (('--trace-input', output, '--tlc-jar', JAR),
+                         ('--trace-input', output, '--trace-output', path / 'new.json'),
+                         ('--trace-input', path / 'missing.json')):
+                rejected = cli(*args)
+                self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                self.assertFalse(rejected.stdout)
+            self.assertFalse((path / 'new.json').exists())
+            self.assertEqual(output.read_bytes(), original)
+            # A valid proof cannot be replayed for another legal history.
+            source.write_text(json.dumps(history([])))
+            rejected = cli('--trace-input', output)
+            self.assertEqual(rejected.returncode, 2, rejected.stderr)
+            self.assertFalse(rejected.stdout)
 
     def test_bad_order(self):
         doc = history([CLAIM, COMMIT])

@@ -116,6 +116,16 @@ def exercise(wheel, jar):
                                           "--trace-output", trace], directory).stdout)
         if not trace.is_file() or json.loads(trace.read_text())["counterexample"]["state"][-1][1]["pc"] != 3:
             raise ValueError("installed history checker did not export the terminal TLC witness")
+        replay = json.loads(checked([history, captured, "--trace-input", trace], directory).stdout)
+        if replay != {**proof, "trace_replayed": True}:
+            raise ValueError("installed offline verifier confused replay with new certification")
+        forged_trace = json.loads(trace.read_text())
+        forged_trace["counterexample"]["state"][-1][1]["pc"] = 0
+        tampered = directory / "tampered-trace.json"
+        tampered.write_text(json.dumps(forged_trace))
+        invalid_trace = checked([history, captured, "--trace-input", tampered], directory, status=2)
+        if invalid_trace.stdout:
+            raise ValueError("installed offline verifier accepted a forged trace")
         checked([history, captured, "--trace-output", directory / "unproven.json"], directory, status=2)
         if (directory / "unproven.json").exists():
             raise ValueError("installed history checker exported an uncertified trace")

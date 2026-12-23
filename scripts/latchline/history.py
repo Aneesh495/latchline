@@ -110,8 +110,11 @@ def verify(document):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
-    parser.add_argument("--tlc-jar", type=Path,
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--tlc-jar", type=Path,
                         help="independently certify the chosen witness and initial reachability")
+    source.add_argument("--trace-input", type=Path,
+                        help="replay a saved witness offline without invoking TLC")
     parser.add_argument("--trace-output", type=Path,
                         help="save the independently replayed TLC witness (requires --tlc-jar)")
     args = parser.parse_args()
@@ -126,6 +129,10 @@ def main():
             from .history_tlc import check
             check(args.tlc_jar, document, order, trace_output=args.trace_output)
             proof["tlc_certified"] = True
+        elif args.trace_input is not None:
+            from .history_tlc import verify_trace
+            verify_trace(load(args.trace_input), document, order)
+            proof["trace_replayed"] = True
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"History rejected: {error}", file=sys.stderr)
         return 2

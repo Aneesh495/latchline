@@ -97,6 +97,21 @@ against the independent reference model before saving it. The destination
 must not already exist; failures never replace a previous proof. The trace
 is not an attestation of operational log authenticity.
 
+Reuse a saved trace on a machine without Java or TLC:
+
+```sh
+latchline-history history.json --trace-input history-proof.json
+```
+
+The verifier recomputes the deterministic serial order from the supplied
+history, checks real-time precedence and receipts, and replays the entire
+saved path against the reference model. A successful result contains
+`trace_replayed: true`, not `tlc_certified: true`: no fresh TLC search
+was run. A missing, malformed or mismatched trace is rejected, with no
+success receipt. This is an offline consistency check, not authentication
+of the file's origin, and requires the corresponding history and model
+version. The input option cannot be combined with TLC or trace export.
+
 ## Verification
 
 Run the safety checks, fault controls and reachability witnesses

@@ -770,3 +770,11 @@ the certification command is separate.
 ### JSON document inputs
 
 Scenario, capture-plan and history/trace verification commands read regular JSON files only. Named pipes, directories and other special files are rejected instead of waiting for a writer. Symlinks to regular files remain supported.
+
+For a separate bounded diagnostic of attempted calls (including failed or timed
+out calls and later batches that never start), use
+`python -m latchline.capture --attempt-report PLAN.json` after installing the
+package. It measures wrapper wall-clock duration, not only transaction time.
+A failed or incomplete capture returns a diagnostic report and a nonzero exit;
+it never emits a verified history artifact. Unstarted calls have no observed
+duration. A completed history still needs the independent serial-order witness.

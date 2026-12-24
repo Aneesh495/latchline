@@ -58,7 +58,7 @@ def _invoke(database, args, expected=None):
     return start, end, receipt
 
 
-def capture(plan):
+def capture(plan, *, audit=None):
     """Execute a validated plan in a new temporary database and verify its history.
 
     Each inner batch is launched concurrently in independent CLI processes;
@@ -74,23 +74,65 @@ def capture(plan):
             raise ValueError("capture authority did not report the fresh initial state")
         operations = []
 
-        def invoke(spec):
+        def invoke(item):
+            index,spec=item
             name = spec["action"]
             _, fields = ACTIONS[name]
-            start, end, receipt = _invoke(database, [name, *(str(spec[field]) for field in fields)])
+            before=time.monotonic_ns()
+            try:
+                start, end, receipt = _invoke(database, [name, *(str(spec[field]) for field in fields)])
+            except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                if audit is not None:
+                    audit[index]={"state":"timeout" if isinstance(error,subprocess.TimeoutExpired) else "error",
+                                  "duration_ns":time.monotonic_ns()-before}
+                raise
+            if audit is not None:
+                audit[index]={"state":"receipt","duration_ns":time.monotonic_ns()-before}
             return {"start_ns": start, "end_ns": end,
                     "command": dict(spec), "receipt": receipt}
 
+        offset=0
         for batch in batches:
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 # Input order is stable for readability, not a claimed serial
                 # order. Times and actual receipts determine the witness.
-                operations.extend(pool.map(invoke, batch))
+                operations.extend(pool.map(invoke, enumerate(batch,offset)))
+            offset+=len(batch)
         _, _, final = _invoke(database, ["status"], "read")
     document = {"version": 1, "initial": first["state"], "operations": operations,
                 "final": final["state"]}
     verify(document, plan=plan)
     return document
+
+
+def capture_with_attempts(plan):
+    """Diagnostic cohort report; unsuccessful capture never becomes a history.
+
+    The measured intervals are wrapper wall-clock observations for attempted
+    commands, including failures/timeouts. Later plans never launched have
+    no observed duration. A verified history still requires every receipt
+    and the independent serial witness; this report is not a proof.
+    """
+    batches=validate_plan(plan)
+    count=sum(map(len,batches))
+    audit=[None]*count
+    doc=None
+    failure=None
+    try:
+        doc=capture(plan,audit=audit)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        failure=type(error).__name__
+    rows=[r for r in audit if r is not None]
+    receipt_times=[r["duration_ns"] for r in rows if r["state"]=="receipt"]
+    return doc, {"version":1,"planned":count,"attempted":len(rows),
+                 "receipt_observed":len(receipt_times),
+                 "timeout":sum(r["state"]=="timeout" for r in rows),
+                 "error":sum(r["state"]=="error" for r in rows),
+                 "not_started":count-len(rows),
+                 "receipt_mean_ns":sum(receipt_times)/len(receipt_times) if receipt_times else None,
+                 "observed_attempt_ns":sum(r["duration_ns"] for r in rows),
+                 "complete_history_verified":doc is not None,
+                 "failure_type":failure,"operations":audit}
 
 
 def save(document, output, *, plan=None):
@@ -111,10 +153,21 @@ def main():
     modes.add_argument("--list-examples", action="store_true", help="list packaged capture plans as JSON")
     modes.add_argument("--example", choices=EXAMPLES, help="run a packaged plan; supply only the output path")
     modes.add_argument("--show-example", choices=EXAMPLES, help="print an editable example plan as JSON")
+    modes.add_argument("--attempt-report", type=Path, help="run a disposable plan and report all observed attempts, not a history artifact")
     modes.add_argument("--validate-plan", type=Path, help="validate a plan without launching any operations")
     parser.add_argument("paths", nargs="*", type=Path, metavar="PATH",
                         help="PLAN OUTPUT, or OUTPUT with --example")
     args = parser.parse_args()
+    if args.attempt_report is not None:
+        if args.paths:
+            parser.error("--attempt-report takes no positional paths")
+        try:
+            _, report=capture_with_attempts(load(args.attempt_report))
+        except (OSError, ValueError) as error:
+            print(f"Capture rejected: {error}",file=sys.stderr)
+            return 2
+        print(json.dumps(report,sort_keys=True))
+        return 0 if report["complete_history_verified"] else 2
     if args.list_examples:
         if args.paths:
             parser.error("--list-examples takes no paths")

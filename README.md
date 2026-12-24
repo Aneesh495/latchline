@@ -673,9 +673,15 @@ already installed. Java and an official TLA+ Tools jar are required only for
 the independent TLC certification and full formal check, not for the local
 authority or scenario replay. Obtain TLC from the upstream
 [TLA+ Tools releases](https://github.com/tlaplus/tlaplus/releases). The exact
-verified jar identifies itself as TLA+ Tools 2.0 (December 16, 2026), upstream
-revision `7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e`, SHA-256
-`b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7`.
+pinned jar identifies itself as TLA+ Tools 2.0 (December 24, 2026), upstream
+revision `cc8aa015febd8504d74f19b475da489848af9de9`, SHA-256
+`9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1`. The official v1.8.0 release metadata was published
+at 2026-12-24T20:19:24Z; its asset digest and size (4,515,175 bytes)
+match the downloaded jar, and the tag commit matches the jar manifest.
+The earlier preview used revision `7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e`
+and SHA-256 `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7`;
+its historical artifacts are unchanged. The upstream tag is mutable, so
+future digest changes must fail closed and be investigated explicitly.
 The wheel intentionally does not distribute the upstream jar or its bundled
 dependencies; upstream licensing applies to that separate download. No
 claim is made about other TLC export formats without rerunning checks.
@@ -770,3 +776,11 @@ the certification command is separate.
 ### JSON document inputs
 
 Scenario, capture-plan and history/trace verification commands read regular JSON files only. Named pipes, directories and other special files are rejected instead of waiting for a writer. Symlinks to regular files remain supported.
+
+For a separate bounded diagnostic of attempted calls (including failed or timed
+out calls and later batches that never start), use
+`python -m latchline.capture --attempt-report PLAN.json` after installing the
+package. It measures wrapper wall-clock duration, not only transaction time.
+A failed or incomplete capture returns a diagnostic report and a nonzero exit;
+it never emits a verified history artifact. Unstarted calls have no observed
+duration. A completed history still needs the independent serial-order witness.

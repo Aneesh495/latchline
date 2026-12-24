@@ -13,6 +13,17 @@ import verify_candidate
 import json
 
 
+class ToolchainPin(unittest.TestCase):
+    def test_release_guard_ci_and_documentation_agree(self):
+        # The official release digest is deliberately fixed, not discovered at runtime.
+        root = Path(release.__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/verify.yml").read_text()
+        readme = (root / "README.md").read_text()
+        self.assertIn("'" + release.TLC_SHA256 + "'", workflow)
+        self.assertIn("`" + release.TLC_SHA256 + "`", readme)
+        self.assertRegex(release.TLC_SHA256, r"^[0-9a-f]{64}$")
+
+
 class ReleaseBoundaries(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

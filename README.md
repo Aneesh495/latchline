@@ -673,11 +673,15 @@ already installed. Java and an official TLA+ Tools jar are required only for
 the independent TLC certification and full formal check, not for the local
 authority or scenario replay. Obtain TLC from the upstream
 [TLA+ Tools releases](https://github.com/tlaplus/tlaplus/releases). The exact
-pinned jar identifies itself as TLA+ Tools 2.0 (December 24, 2026), upstream
-revision `cc8aa015febd8504d74f19b475da489848af9de9`, SHA-256
-`9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1`. The official v1.8.0 release metadata was published
-at 2026-12-24T20:19:24Z; its asset digest and size (4,515,175 bytes)
-match the downloaded jar, and the tag commit matches the jar manifest.
+pinned jar is the explicit December 27, 2026 republished v1.8.0 asset
+(artifact ID 949717512, 4,515,185 bytes), upstream revision
+`52a6ba2d8259ab43c365cc525d4f36e4da2986c9`, SHA-256
+`660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8`, and maintainer release-note SHA-1
+`125b1b2e65ce3d6568a7a0d4b6305f3b64ecd23b`. The release metadata was published at
+2026-12-27T01:50:02Z. Before running Java, the build checks the fixed
+size, SHA-256, corroborating SHA-1 and exact manifest X-Git-Revision.
+The previous December 24 pin was revision `cc8aa015febd8504d74f19b475da489848af9de9`
+and SHA-256 `9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1`; its historical artifacts are unchanged.
 The earlier preview used revision `7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e`
 and SHA-256 `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7`;
 its historical artifacts are unchanged. The upstream tag is mutable, so
@@ -784,3 +788,17 @@ package. It measures wrapper wall-clock duration, not only transaction time.
 A failed or incomplete capture returns a diagnostic report and a nonzero exit;
 it never emits a verified history artifact. Unstarted calls have no observed
 duration. A completed history still needs the independent serial-order witness.
+
+### Bounded admission capacity
+
+The native `LatchlineCapacity` TLA+ profile composes the durable restart model
+with a global limit on active leases and a per-worker limit. The three labelled
+jobs, two workers and two attempt epochs are exhaustively checked with global
+capacity two and worker capacity one. Publication, expiry and cancellation
+free active capacity; restarting alone does not. Separate profiles remove each
+guard individually and require a counterexample; an intentionally false
+saturation invariant demonstrates that reaching the bound is possible. The
+independent state enumerator compares the entire reachable state set against
+the TLC dump and replays each trace. Run these checks with the normal
+`sh scripts/check.sh PATH_TO_TLA2TOOLS`. This is a finite formal model, not
+a claim that the SQLite authority CLI currently enforces admission quotas.

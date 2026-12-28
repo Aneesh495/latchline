@@ -212,6 +212,31 @@ pair_restart_control PairRestartReset 13 'Action property PRDurableAuthority is 
 pair_restart_control PairRestartWitness 12 'Invariant NoRecoveredPair is violated.'
 python3 "$root/scripts/test_replay_pair_restart.py" "$tmp"
 
+
+# Capacity admission composes with durable multi-job restart semantics.
+tlc_capacity() {
+    cap_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$cap_config" -config "$cap_config.cfg" "$@" LatchlineCapacity.tla
+}
+tlc_capacity CapacityBounded -dump "$tmp/capacity" >"$tmp/capacity.log" 2>&1 || {
+    cat "$tmp/capacity.log" >&2; exit 1
+}
+grep -F 'Model checking completed. No error has been found.' "$tmp/capacity.log"
+grep -F 'distinct states found' "$tmp/capacity.log"
+capacity_control() {
+    rc=0
+    tlc_capacity "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 12 ] || ! grep -F "Invariant $2 is violated." "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2; exit 1
+    fi
+}
+capacity_control CapacityGlobalMissing GlobalCapacity
+capacity_control CapacityWorkerMissing WorkerCapacity
+capacity_control CapacitySaturation NoSaturation
+python3 "$root/scripts/test_capacity_model.py" "$tmp"
+
 # Exercise the end-user scenario CLI against the actual TLC witness states.
 python3 "$root/scripts/test_scenario.py" "$tmp"
 python3 "$root/scripts/test_scenario_contract.py"

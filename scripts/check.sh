@@ -237,6 +237,7 @@ capacity_control CapacityWorkerMissing WorkerCapacity
 capacity_control CapacitySaturation NoSaturation
 python3 "$root/scripts/test_capacity_model.py" "$tmp"
 python3 "$root/scripts/test_capacity_schedule.py" "$jar"
+python3 "$root/scripts/test_capacity_journal.py" "$jar"
 
 # Exercise the end-user scenario CLI against the actual TLC witness states.
 python3 "$root/scripts/test_scenario.py" "$tmp"

@@ -851,3 +851,28 @@ outcomes with an independent scalar oracle, exercises actual competing
 writers, and measures prefix replay, commit and reopen at 1, 8, 32, 64 and
 128 commands. Timing includes actual Java startup and is machine-specific;
 this remains a finite demonstration, not a throughput guarantee.
+
+#### Native atomic publication protocol
+
+`LatchlineCapacityJournal.tla` separately models the publication boundary
+for a fixed nine-command schedule. Every possible bounded batch endpoint,
+partial advance, abort, and commit is explored. The durable snapshot remains
+private during advancement; committing publishes the whole target prefix and
+aborting restores the previous prefix. The model includes negative controls
+for early publication and loss of an already committed prefix on abort, plus
+non-vacuity witnesses that actual commits and partial aborts after an earlier
+commit occur. The native reached state set and all four traces are checked
+against an independent enumerator of complete labeled snapshots. This is a
+bounded abstract protocol proof, not a proof of SQLite's implementation or
+arbitrary distributed crashes. The separate installed journal tests exercise
+the real transaction implementation and all 128 command positions.
+
+Run the guarded protocol profile from a clean source checkout (use an absolute
+path to the pinned official TLC jar):
+
+```sh
+cd scripts/latchline/models
+java -cp "$TLC_JAR" tlc2.TLC -noGenerateSpecTE -workers 1 -config CapacityJournal.cfg LatchlineCapacityJournal.tla
+```
+
+The release verification also runs every negative and non-vacuity control.

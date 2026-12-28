@@ -657,7 +657,7 @@ fresh environment from a clean checkout:
 ```sh
 python3 -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index --no-deps dist/latchline-0.1.0-py3-none-any.whl
+.venv/bin/python -m pip install --no-index --no-deps dist/latchline-0.2.0-py3-none-any.whl
 .venv/bin/latchline demo.db init
 .venv/bin/latchline demo.db claim index worker-a
 .venv/bin/latchline demo.db status
@@ -665,7 +665,7 @@ python3 -m venv .venv
 .venv/bin/latchline-scenario verify examples/recovered-pair.json receipt.json
 .venv/bin/latchline-persist examples/recovered-pair.json scenario.db > persisted.json
 .venv/bin/latchline-certify /path/to/tla2tools.jar examples/recovered-pair.json persisted.json
-python3 scripts/check_package.py dist/latchline-0.1.0-py3-none-any.whl /path/to/tla2tools.jar
+python3 scripts/check_package.py dist/latchline-0.2.0-py3-none-any.whl /path/to/tla2tools.jar
 ```
 
 Building without isolation requires setuptools (68 or later) and wheel
@@ -876,3 +876,17 @@ java -cp "$TLC_JAR" tlc2.TLC -noGenerateSpecTE -workers 1 -config CapacityJourna
 ```
 
 The release verification also runs every negative and non-vacuity control.
+
+### Capacity expansion source candidate (0.2.0)
+
+The bounded capacity profile includes native TLA+ three-job admission and
+an executable finite schedule, a separate SQLite journal whose decisions
+come from the pinned native model, atomic command batches up to the documented
+128-command cap, and a fixed nine-command publication/rollback model with
+independent reachable-state verification. Existing authority profiles remain
+available. The packaged checks exercise exact native receipts, two competing
+writers, tampered identity/prefix refusal, reopening, and complete installed
+batch replay. These are bounded model and implementation checks, not a proof
+of arbitrary distributed execution or production throughput. The older public
+0.1.0 preview is separate from this candidate; verify the exact source and wheel
+with the documented clean-checkout command before publication.

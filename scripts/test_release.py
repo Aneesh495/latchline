@@ -121,7 +121,7 @@ class ReleaseBoundaries(unittest.TestCase):
         commit = release.git("rev-parse", "HEAD")
         tree = release.git("rev-parse", "HEAD^{tree}")
         release.make_archive(commit, self.output / "latchline-source.tar.gz")
-        (self.output / "latchline-0.1.0-py3-none-any.whl").write_bytes(b"fixture wheel")
+        (self.output / "latchline-0.2.0-py3-none-any.whl").write_bytes(b"fixture wheel")
         (self.output / "verification.txt").write_text("fixture report")
         self.refresh_receipt(commit, tree)
         return commit, tree

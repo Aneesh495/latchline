@@ -11,13 +11,45 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TLC_SHA256 = "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1"
+# Pin the exact maintainer-republished v1.8.0 asset, not the mutable tag.
+TLC_SHA256 = "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8"
+TLC_SHA1 = "125b1b2e65ce3d6568a7a0d4b6305f3b64ecd23b"  # Additional release-note consistency check, not the trust anchor.
+TLC_BYTES = 4515185
+TLC_REVISION = "52a6ba2d8259ab43c365cc525d4f36e4da2986c9"
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_tool(jar):
+    """Check the pinned artifact and its source revision before any execution."""
+    payload = jar.read_bytes()
+    if (len(payload) != TLC_BYTES or hashlib.sha256(payload).hexdigest() != TLC_SHA256
+            or hashlib.sha1(payload).hexdigest() != TLC_SHA1):
+        raise ValueError("TLC jar does not match the pinned official release")
+    # Java manifests fold long values onto space-prefixed continuation lines.
+    # Check only the main manifest section and reject duplicate revision fields.
+    try:
+        with zipfile.ZipFile(jar) as archive:
+            lines = archive.read("META-INF/MANIFEST.MF").decode("utf-8").splitlines()
+    except (zipfile.BadZipFile, KeyError, UnicodeError) as error:
+        raise ValueError("TLC jar manifest is unavailable") from error
+    fields = []
+    for line in lines:
+        if not line:
+            break
+        if line.startswith(" ") and fields:
+            fields[-1] += line[1:]
+        else:
+            fields.append(line)
+    revisions = [line.split(": ", 1)[1] for line in fields
+                 if line.startswith("X-Git-Revision: ")]
+    if revisions != [TLC_REVISION]:
+        raise ValueError("TLC jar manifest does not match the pinned source revision")
 
 
 def git(*args):
@@ -63,8 +95,7 @@ def build(archive, directory, env):
 def release(jar, output):
     from importlib.metadata import version
 
-    if digest(jar) != TLC_SHA256:
-        raise ValueError("TLC jar does not match the pinned official release")
+    verify_tool(jar)
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("release requires a clean tracked and untracked checkout")
     if output.exists() or output.is_symlink():
@@ -106,7 +137,8 @@ def release(jar, output):
         shutil.copyfile(first, staging / first.name)
         receipt = {
             "schema": 1, "commit": commit, "tree": tree, "source_date_epoch": int(epoch),
-            "tlc_sha256": TLC_SHA256,
+            "tlc_sha256": TLC_SHA256, "tlc_sha1": TLC_SHA1,
+            "tlc_bytes": TLC_BYTES, "tlc_revision": TLC_REVISION,
             "toolchain": {"python": sys.version.split()[0], "setuptools": version("setuptools"),
                           "wheel": version("wheel")},
             "checks": {"independent_source_builds": 2, "independent_wheel_builds": 2,

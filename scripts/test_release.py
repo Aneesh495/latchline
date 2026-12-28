@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Boundary tests for the clean-HEAD release builder (no tool downloads)."""
 from pathlib import Path
+import hashlib
+import zipfile
 import subprocess
 import sys
 import tarfile
@@ -22,6 +24,35 @@ class ToolchainPin(unittest.TestCase):
         self.assertIn("'" + release.TLC_SHA256 + "'", workflow)
         self.assertIn("`" + release.TLC_SHA256 + "`", readme)
         self.assertRegex(release.TLC_SHA256, r"^[0-9a-f]{64}$")
+        self.assertIn("`" + release.TLC_REVISION + "`", readme)
+        self.assertIn("`" + release.TLC_SHA1 + "`", readme)
+        self.assertIn("release.verify_tool", workflow)
+
+    def test_tool_manifest_binds_fixed_artifact_to_source_revision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            jar = Path(folder) / "fixture.jar"
+            def write_manifest(revision, duplicate=False):
+                # A harmless ZIP fixture: no code is loaded or executed.
+                manifest = "Manifest-Version: 1.0\r\nX-Git-Revision: " + revision[:20] + "\r\n " + revision[20:] + "\r\n"
+                if duplicate:
+                    manifest += "X-Git-Revision: " + revision + "\r\n"
+                with zipfile.ZipFile(jar, "w") as archive:
+                    archive.writestr("META-INF/MANIFEST.MF", manifest + "\r\n")
+            def check(revision, duplicate=False):
+                write_manifest(revision, duplicate)
+                payload = jar.read_bytes()
+                with patch.multiple(release, TLC_BYTES=len(payload),
+                                    TLC_SHA256=hashlib.sha256(payload).hexdigest(),
+                                    TLC_SHA1=hashlib.sha1(payload).hexdigest()):
+                    release.verify_tool(jar)
+            check(release.TLC_REVISION)
+            with self.assertRaisesRegex(ValueError, "pinned source revision"):
+                check("0" * 40)
+            with self.assertRaisesRegex(ValueError, "pinned source revision"):
+                check(release.TLC_REVISION, True)
+            # Unpinned payload is rejected before ZIP parsing or any execution.
+            with self.assertRaisesRegex(ValueError, "pinned official release"):
+                release.verify_tool(jar)
 
 
 class ReleaseBoundaries(unittest.TestCase):
@@ -56,7 +87,7 @@ class ReleaseBoundaries(unittest.TestCase):
 
     def test_reject_dirty_source(self):
         (self.root / "untracked").write_text("new")
-        with patch.object(release, "TLC_SHA256", release.digest(self.jar)):
+        with patch.object(release, "verify_tool"):
             with self.assertRaisesRegex(ValueError, "clean .* checkout"):
                 release.release(self.jar, self.output)
         self.assertFalse(self.output.exists())
@@ -65,13 +96,13 @@ class ReleaseBoundaries(unittest.TestCase):
         self.output.mkdir()
         sentinel = self.output / "existing"
         sentinel.write_bytes(b"keep")
-        with patch.object(release, "TLC_SHA256", release.digest(self.jar)):
+        with patch.object(release, "verify_tool"):
             with self.assertRaisesRegex(ValueError, "must not exist"):
                 release.release(self.jar, self.output)
         self.assertEqual(sentinel.read_bytes(), b"keep")
 
     def test_reject_output_inside_source(self):
-        with patch.object(release, "TLC_SHA256", release.digest(self.jar)):
+        with patch.object(release, "verify_tool"):
             with self.assertRaisesRegex(ValueError, "outside source checkout"):
                 release.release(self.jar, self.root / "candidate")
         self.assertFalse((self.root / "candidate").exists())

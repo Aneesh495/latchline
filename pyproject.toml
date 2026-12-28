@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "latchline"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bounded TLA+ queue authority models and a transactional SQLite demonstration"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -104,11 +104,13 @@ def verified_prefix(schedule, receipt, full):
         raise ValueError("stored receipt differs from native replay prefix")
 
 
-def append(db, jar, command):
-    native.validate({"version": 1, "steps": [command]})
+def append_batch(db, jar, commands):
+    """Atomically append ordered commands after one exact native prefix replay."""
+    native.validate({"version": 1, "steps": commands})
     with verified_jar(jar) as checked, transaction(db) as conn:
         previous, receipt = stored(conn)
-        updated = {"version": 1, "steps": previous["steps"] + [command]}
+        updated = {"version": 1, "steps": previous["steps"] + commands}
+        native.validate(updated)
         # Native TLC owns every decision, including rejected commands.
         encoded = canonical(updated)
         if len(encoded) > 32768:
@@ -120,7 +122,11 @@ def append(db, jar, command):
             raise ValueError("native receipt exceeds its finite bound")
         conn.execute("UPDATE capacity_journal SET schedule=?, receipt=? WHERE id=1",
                      (encoded, encoded_receipt))
-        return full["steps"][-1]
+        return full["steps"][len(previous["steps"]):]
+
+
+def append(db, jar, command):
+    return append_batch(db, jar, [command])[0]
 
 
 def verify(db, jar):
@@ -143,12 +149,18 @@ def main():
     add = operations.add_parser("append")
     add.add_argument("jar", type=Path)
     add.add_argument("command", help="one JSON command using the finite capacity schedule vocabulary")
+    batch = operations.add_parser("append-batch")
+    batch.add_argument("jar", type=Path)
+    batch.add_argument("schedule", type=Path, help="version-1 JSON schedule of new commands")
     args = parser.parse_args()
     try:
         if args.operation == "init":
             value = init(args.database)
         elif args.operation == "verify":
             value = verify(args.database, args.jar)
+        elif args.operation == "append-batch":
+            commands = native.validate(native.load(args.schedule))
+            value = {"version": SCHEMA, "steps": append_batch(args.database, args.jar, commands)}
         else:
             value = append(args.database, args.jar,
                            json.loads(args.command, object_pairs_hook=native.unique_object))

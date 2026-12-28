@@ -447,7 +447,13 @@ def exercise(wheel, jar):
         reopened = json.loads(checked([journal, journal_db, "verify", jar], directory).stdout)
         if [first, second] != native["steps"][:2] or reopened["receipt"]["steps"] != [first, second]:
             raise ValueError("installed capacity journal failed exact native replay")
-        print("Installed SQLite capacity journal: native verdicts and reopened prefix verified.")
+        batch_input = directory / "capacity-batch.json"
+        batch_input.write_text(json.dumps({"version":1,"steps":[r["command"] for r in native["steps"][2:]]}))
+        added = json.loads(checked([journal, journal_db, "append-batch", jar, batch_input], directory).stdout)
+        verified = json.loads(checked([journal, journal_db, "verify", jar], directory).stdout)
+        if added["steps"] != native["steps"][2:] or verified["receipt"] != native:
+            raise ValueError("installed atomic journal batch failed native replay")
+        print("Installed SQLite capacity journal: 2 single commands and 15-command atomic batch, exact native receipt verified.")
         print("Installed operational, scenario, persistence, certification, history and capture CLIs passed.")
 
 

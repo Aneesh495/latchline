@@ -835,3 +835,19 @@ latchline-capacity-journal capacity.db verify "$TLC_JAR"
 ```
 
 The second claim is rejected by the native worker-capacity guard, and that decision is recorded. Each append serializes writers with a SQLite immediate transaction, runs TLC over the entire bounded command history, verifies the saved prefix and atomically persists the new receipt. Failed or inconsistent native replay rolls back. The journal binds the exact model/configuration and tool artifact. This is an intentionally small 128-command demonstration, with full-prefix replay cost per operation; it is not a production job queue or a performance claim.
+
+#### Atomic batches and bounded work
+
+Use `latchline-capacity-journal capacity.db append-batch "$TLC_JAR" batch.json`
+with the same version-1 schedule schema, containing only new commands.
+The batch obtains a single SQLite writer transaction, replays the combined
+bounded history through TLC once, checks the already committed prefix, and
+stores all resulting decisions together. A native rejected command is an
+explicit auditable outcome, not a transaction failure; malformed commands or
+failed prefix verification abort the entire batch. Concurrent batches cannot
+interleave. The 128-command bound applies to the entire journal, not each
+individual append. Native regression coverage compares all 128 labeled
+outcomes with an independent scalar oracle, exercises actual competing
+writers, and measures prefix replay, commit and reopen at 1, 8, 32, 64 and
+128 commands. Timing includes actual Java startup and is machine-specific;
+this remains a finite demonstration, not a throughput guarantee.

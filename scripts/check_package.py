@@ -425,6 +425,18 @@ def exercise(wheel, jar):
                 raise ValueError("inspection reported a tampered receipt")
             checked([certify, jar, example, receipt], directory, status=2)
             print(f"{name}: {certification.stdout.strip()}")
+        capacity = command("latchline-capacity")
+        capacity_input = directory / "capacity.json"
+        capacity_input.write_text(checked([capacity, "example"], directory).stdout)
+        native = json.loads(checked([capacity, "run", jar, capacity_input], directory).stdout)
+        if (native["model"] != "CapacityBounded" or len(native["steps"]) != 17
+                or [r["reason"] for r in native["steps"]] != [
+                    None, "worker-capacity", None, "global-capacity", None, "offline",
+                    None, "global-capacity", None, None, None, None, None,
+                    "guard-rejected", None, None, "job-not-ready"]
+                or not native["steps"][-1]["state"]["jobs"]["report"]["acked"]):
+            raise ValueError("installed capacity CLI disagrees with the native schedule")
+        print("Installed native capacity schedule: 17 commands, 6 guarded rejections.")
         print("Installed operational, scenario, persistence, certification, history and capture CLIs passed.")
 
 

@@ -822,3 +822,16 @@ accepted. The witness must reach the terminal sentinel after every command and
 satisfy the native model's state and guard-agreement invariants. The receipt is
 a finite model execution, not evidence of a live distributed queue or of SQLite
 admission enforcement. The existing two-job authority schema remains unchanged.
+
+### A durable capacity journal
+
+The separate finite capacity profile can persist individual native decisions in a local SQLite database. It does not change the legacy authority database format. Use the exact pinned TLC jar documented above:
+
+```sh
+latchline-capacity-journal capacity.db init
+latchline-capacity-journal capacity.db append "$TLC_JAR" '{"action":"claim","job":"ingest","worker":"worker-a"}'
+latchline-capacity-journal capacity.db append "$TLC_JAR" '{"action":"claim","job":"index","worker":"worker-a"}'
+latchline-capacity-journal capacity.db verify "$TLC_JAR"
+```
+
+The second claim is rejected by the native worker-capacity guard, and that decision is recorded. Each append serializes writers with a SQLite immediate transaction, runs TLC over the entire bounded command history, verifies the saved prefix and atomically persists the new receipt. Failed or inconsistent native replay rolls back. The journal binds the exact model/configuration and tool artifact. This is an intentionally small 128-command demonstration, with full-prefix replay cost per operation; it is not a production job queue or a performance claim.

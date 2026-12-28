@@ -437,6 +437,17 @@ def exercise(wheel, jar):
                 or not native["steps"][-1]["state"]["jobs"]["report"]["acked"]):
             raise ValueError("installed capacity CLI disagrees with the native schedule")
         print("Installed native capacity schedule: 17 commands, 6 guarded rejections.")
+        journal = command("latchline-capacity-journal")
+        journal_db = directory / "capacity-journal.db"
+        checked([journal, journal_db, "init"], directory)
+        first = json.loads(checked([journal, journal_db, "append", jar,
+                                   json.dumps(native["steps"][0]["command"])], directory).stdout)
+        second = json.loads(checked([journal, journal_db, "append", jar,
+                                    json.dumps(native["steps"][1]["command"])], directory).stdout)
+        reopened = json.loads(checked([journal, journal_db, "verify", jar], directory).stdout)
+        if [first, second] != native["steps"][:2] or reopened["receipt"]["steps"] != [first, second]:
+            raise ValueError("installed capacity journal failed exact native replay")
+        print("Installed SQLite capacity journal: native verdicts and reopened prefix verified.")
         print("Installed operational, scenario, persistence, certification, history and capture CLIs passed.")
 
 

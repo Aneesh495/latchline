@@ -18,6 +18,7 @@ latchline-certify = "latchline.scenario_tlc:main"
 latchline-history = "latchline.history:main"
 latchline-capture = "latchline.capture:main"
 latchline-capacity = "latchline.capacity_schedule:main"
+latchline-capacity-journal = "latchline.capacity_journal:main"
 
 [tool.setuptools]
 package-dir = {"" = "scripts"}

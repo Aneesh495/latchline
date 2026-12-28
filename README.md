@@ -784,3 +784,17 @@ package. It measures wrapper wall-clock duration, not only transaction time.
 A failed or incomplete capture returns a diagnostic report and a nonzero exit;
 it never emits a verified history artifact. Unstarted calls have no observed
 duration. A completed history still needs the independent serial-order witness.
+
+### Bounded admission capacity
+
+The native `LatchlineCapacity` TLA+ profile composes the durable restart model
+with a global limit on active leases and a per-worker limit. The three labelled
+jobs, two workers and two attempt epochs are exhaustively checked with global
+capacity two and worker capacity one. Publication, expiry and cancellation
+free active capacity; restarting alone does not. Separate profiles remove each
+guard individually and require a counterexample; an intentionally false
+saturation invariant demonstrates that reaching the bound is possible. The
+independent state enumerator compares the entire reachable state set against
+the TLC dump and replays each trace. Run these checks with the normal
+`sh scripts/check.sh PATH_TO_TLA2TOOLS`. This is a finite formal model, not
+a claim that the SQLite authority CLI currently enforces admission quotas.

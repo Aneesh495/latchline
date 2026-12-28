@@ -802,3 +802,23 @@ independent state enumerator compares the entire reachable state set against
 the TLC dump and replays each trace. Run these checks with the normal
 `sh scripts/check.sh PATH_TO_TLA2TOOLS`. This is a finite formal model, not
 a claim that the SQLite authority CLI currently enforces admission quotas.
+
+#### Native bounded admission schedule
+
+The installed `latchline-capacity` CLI executes real TLA+ transitions and returns
+one state and admission verdict per command, including rejections. It does not
+simulate the admission decision in Python. Given the same pinned TLC jar:
+
+```sh
+latchline-capacity example > capacity.json
+latchline-capacity run "$TLC_JAR" capacity.json
+````
+
+The example fills two active leases, rejects global and per-worker contention,
+restarts without freeing capacity, expires a lease, then finishes and acknowledges
+a publication. Input is strictly versioned JSON with at most 128 commands, three
+labelled jobs, two workers and two attempts; arbitrary TLA+ expressions are not
+accepted. The witness must reach the terminal sentinel after every command and
+satisfy the native model's state and guard-agreement invariants. The receipt is
+a finite model execution, not evidence of a live distributed queue or of SQLite
+admission enforcement. The existing two-job authority schema remains unchanged.

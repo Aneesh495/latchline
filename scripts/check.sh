@@ -240,6 +240,31 @@ python3 "$root/scripts/test_capacity_schedule.py" "$jar"
 python3 "$root/scripts/test_capacity_journal.py" "$jar"
 python3 "$root/scripts/test_capacity_batch.py" "$jar"
 
+# Model publication/rollback boundaries separately from the SQLite runtime.
+tlc_journal() {
+    journal_config=$1
+    shift
+    java -cp "$jar" tlc2.TLC -noGenerateSpecTE -workers 1 \
+        -metadir "$tmp/$journal_config" -config "$journal_config.cfg" "$@" LatchlineCapacityJournal.tla
+}
+tlc_journal CapacityJournal -dump "$tmp/capacity-journal" >"$tmp/capacity-journal.log" 2>&1 || {
+    cat "$tmp/capacity-journal.log" >&2; exit 1
+}
+grep -F 'Model checking completed. No error has been found.' "$tmp/capacity-journal.log"
+grep -F 'distinct states found' "$tmp/capacity-journal.log"
+journal_control() {
+    rc=0
+    tlc_journal "$1" -dumpTrace json "$tmp/$1.json" >"$tmp/$1.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 12 ] || ! grep -F "Invariant $2 is violated." "$tmp/$1.log"; then
+        cat "$tmp/$1.log" >&2; exit 1
+    fi
+}
+journal_control CapacityJournalEarly JournalShape
+journal_control CapacityJournalLostPrefix JournalShape
+journal_control CapacityJournalCommitWitness NoCommittedBatch
+journal_control CapacityJournalAbortWitness NoAbortAfterCommitted
+python3 "$root/scripts/test_capacity_protocol.py" "$tmp"
+
 # Exercise the end-user scenario CLI against the actual TLC witness states.
 python3 "$root/scripts/test_scenario.py" "$tmp"
 python3 "$root/scripts/test_scenario_contract.py"
